@@ -28,6 +28,8 @@ export interface SignalInputs {
   readHead: (path: string) => string | undefined
   /** Whether a repo-relative path is a file of the head commit. */
   headExists: (path: string) => boolean
+  /** Whether a changed file is code outside the project directory that the project imports (lint cannot vouch for it). */
+  importedOutside: (path: string) => boolean
   /** Whether a changed file is left out of coverage only. */
   coverageIgnored: (path: string) => boolean
   /** Absolute path of the npm/pnpm audit report, if any was given. */
@@ -114,18 +116,21 @@ export function computeSignals(ctx: Context, inputs: SignalInputs): Signals {
   else {
     try {
       // Biome first: a GitLab report also has "location", so a "filename" text anywhere in it would match ruff.
-      const head = { changed: inputs.files.map((f) => f.path), exists: inputs.headExists }
+      const head = { changed: inputs.files.map((f) => f.path), exists: inputs.headExists, importedOutside: inputs.importedOutside }
       if (isBiomeReport(es.text)) {
-        lint = lintSignal(parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical), inputs.files)
+        lint = lintSignal(parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical), inputs.files, inputs.importedOutside)
       } else if (isGolangciReport(es.text)) {
         const parsed = parseGolangciReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical)
         sast = parsed.sast
-        lint = lintSignal(parsed.messages, inputs.files)
+        lint = lintSignal(parsed.messages, inputs.files, inputs.importedOutside)
       } else if (isRuffReport(es.text)) {
         const parsed = parseRuffReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical)
         sast = parsed.sast
-        lint = lintSignal(parsed.messages, inputs.files)
-      } else lint = lintSignal(parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical), inputs.files)
+        lint = lintSignal(parsed.messages, inputs.files, inputs.importedOutside)
+      } else {
+        const parsed = parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical)
+        lint = lintSignal(parsed.messages, inputs.files, inputs.importedOutside, parsed.named)
+      }
     } catch (error) {
       lint = { ...lintNotProvided(asError(error)), status: 'error' }
     }

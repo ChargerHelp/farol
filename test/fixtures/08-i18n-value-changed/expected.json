@@ -166,7 +166,8 @@
       "changedLines": null,
       "otherLines": null,
       "findings": [],
-      "omittedFindings": 0
+      "omittedFindings": 0,
+      "notLinted": []
     },
     "security": {
       "status": "ok",

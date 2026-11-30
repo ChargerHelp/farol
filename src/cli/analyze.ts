@@ -30,6 +30,7 @@ import { baseDecls, tsDeclGraph } from '../project/decls.js'
 import { declImpacts } from '../decls/impact.js'
 import { createGeneratedMatcher, createGeneratorInputOf, type AnalysisRole } from '../classify/roles.js'
 import { KEY_SEPARATOR } from '../routes/paths.js'
+import { isCodeFile } from '../signals/paths.js'
 
 export interface AnalyzeOptions {
   base: string
@@ -63,6 +64,8 @@ export interface AnalyzeDeps {
   clock: () => number
   env: NodeJS.ProcessEnv
 }
+
+const isInProject = (prefix: string, path: string): boolean => prefix === '' || path.startsWith(`${prefix}/`)
 
 /** PR number of the GitHub Actions `pull_request` event, when farol runs in one. */
 export function prFromEvent(env: NodeJS.ProcessEnv): number | null {
@@ -288,6 +291,8 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
     // Added files that only declare things weigh almost nothing in the merge score.
     for (const f of result.files) if (f.status === 'added' && (f.role === 'source' || f.role === 'barrel') && isScriptFile(f.path) && isDeclarationsOnlyModule(f.path, readHead(f.path) ?? 'x(')) f.declarationsOnly = true
     lap('classify')
+    // Classification resolves a file outside the project to `source` only when the project imports it.
+    const importedOutside = new Set(result.files.filter((f) => f.role === 'source' && isCodeFile(f.path) && !isInProject(ctx.projectPrefix, f.path)).map((f) => f.path))
     const signalInputs: SignalInputs = {
       files: signalFiles,
       roleOf,
@@ -296,6 +301,7 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
       eslint: reportPath(ctx, options.eslint, ctx.config.signals.eslint),
       readHead,
       headExists,
+      importedOutside: (path) => importedOutside.has(path),
       ...(lang ? { lang } : {}),
       coverageIgnored: createIgnoreOf(ctx, options.coverageIgnore ?? [], ctx.config.signals.coverageIgnore),
       audit: reportPath(ctx, options.audit, ctx.config.signals.audit),

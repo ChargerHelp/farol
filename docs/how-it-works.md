@@ -250,6 +250,7 @@ never change the class.
   - Formats: Istanbul JSON, Go coverprofile (blocks of several test binaries merged), coverage.py JSON.
 - **Lint on changed lines:**
   - Findings on changed lines count; findings elsewhere are context. At most 50 are kept.
+  - Changed code files outside the project directory that the project imports, and that the report does not name, are listed as "not linted" (`notLinted`): Biome, golangci-lint and ruff list only files with findings.
   - Formats: ESLint JSON, Biome GitLab JSON (`biome lint --reporter=gitlab`), golangci-lint JSON, ruff JSON.
 - **Added suppressions:**
   - TypeScript: computed with the scanner and the AST (`eslint-disable*`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `biome-ignore`, `biome-ignore-all`, `biome-ignore-start`, `as any`, `: any`), so the same text in strings is ignored. Biome ignores that name only `format` or `assist` switch no check off and are left out; `biome-ignore-end` closes a range and is not counted again.

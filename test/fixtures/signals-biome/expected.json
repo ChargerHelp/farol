@@ -180,7 +180,8 @@
           "message": "Avoid passing content using the dangerouslySetInnerHTML prop."
         }
       ],
-      "omittedFindings": 0
+      "omittedFindings": 0,
+      "notLinted": []
     },
     "security": {
       "status": "ok",

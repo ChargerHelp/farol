@@ -171,9 +171,14 @@ Biome writes paths relative to the folder it runs in, so run it in the project d
   warnings.
 - Biome security rules stay lint findings: the built-in rules already check the same patterns.
 - A report run from another folder, such as the repository root, gives lint status `error`, naming the first wrong
-  path and the project directory.
-- An empty report (`[]`) reads as clean: the format lists findings, not the files Biome linted, so farol cannot see
-  whether Biome linted the changed files.
+  path and the project directory. This also applies to a path of a changed workspace-package file that the project
+  imports.
+- An empty report (`[]`) reads as clean for the changed files in the project directory: the format lists findings,
+  not the files Biome linted.
+- A changed code file outside the project directory that the project imports (a workspace package) is listed as
+  "not linted" when the report does not name it. A clean package file that Biome did lint also shows as "not linted":
+  the report cannot tell the two apart. ESLint reports name every linted file, so a clean package file that ESLint
+  linted counts as linted.
 
 golangci-lint writes paths relative to its configuration file by default (`run.relative-path-mode: cfg`), so pass
 `--path-mode=abs` (or, when golangci-lint runs in another checkout folder such as a container, set

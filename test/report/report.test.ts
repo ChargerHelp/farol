@@ -72,3 +72,13 @@ describe('report link', () => {
     expect(() => renderReport(o, undefined, undefined, 'javascript:alert(1)')).toThrow(/https/)
   })
 })
+
+describe('lint results written before signals.lint.notLinted existed', () => {
+  it('parse with no not-linted files and render the lint line as before', () => {
+    const json = JSON.parse(readFileSync(join(FIXTURES_DIR, 'signals-biome', 'expected.json'), 'utf8')) as { signals: { lint: Record<string, unknown> } }
+    delete json.signals.lint.notLinted
+    const o = OutputSchema.parse(json)
+    expect(o.signals.lint.notLinted).toEqual([])
+    expect(renderReport(o)).toContain('- **Lint on changed lines:** 2 errors, 3 warnings (outside the changed lines: 1 error, 0 warnings)\n')
+  })
+})

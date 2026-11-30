@@ -63,7 +63,7 @@ describe('lint', () => {
   it('caps findings at 50 and counts the rest', () => {
     const messages = Array.from({ length: 60 }, (_, i) => ({ ruleId: 'r', severity: i % 2 === 0 ? 2 : 1, message: 'm', line: i + 1 }))
     const parsed = parseEslintReport(JSON.stringify([{ filePath: '/repo/src/a.ts', messages }]), '/repo', '')
-    const s = lintSignal(parsed, [changed('src/a.ts', Array.from({ length: 60 }, (_, i) => i + 1))])
+    const s = lintSignal(parsed.messages, [changed('src/a.ts', Array.from({ length: 60 }, (_, i) => i + 1))])
     expect(s.changedLines).toEqual({ errors: 30, warnings: 30 })
     expect(s.findings).toHaveLength(50)
     expect(s.omittedFindings).toBe(10)
@@ -73,7 +73,7 @@ describe('lint', () => {
 
   it('names fatal parse errors', () => {
     const parsed = parseEslintReport(JSON.stringify([{ filePath: '/repo/a.ts', messages: [{ ruleId: null, fatal: true, severity: 2, message: 'Parsing error', line: 1 }] }]), '/repo', '')
-    expect(parsed[0]?.rule).toBe('(fatal)')
+    expect(parsed.messages[0]?.rule).toBe('(fatal)')
   })
 })
 
@@ -111,13 +111,13 @@ describe('reports written in another checkout', () => {
   })
 
   it('accepts a report when at least one path is in the repository', () => {
-    expect(parseEslintReport(eslint('/elsewhere/x.ts', '/repo/apps/web/a.ts'), '/repo', 'apps/web').map((m) => m.path)).toEqual(['/elsewhere/x.ts', 'apps/web/a.ts'])
-    expect(parseEslintReport('[]', '/repo', '')).toEqual([])
+    expect(parseEslintReport(eslint('/elsewhere/x.ts', '/repo/apps/web/a.ts'), '/repo', 'apps/web').messages.map((m) => m.path)).toEqual(['/elsewhere/x.ts', 'apps/web/a.ts'])
+    expect(parseEslintReport('[]', '/repo', '')).toEqual({ messages: [], named: [] })
   })
 
   it('reads an outside path that resolves into the repository (a symlink) as a repository path', () => {
     const canonical = (p: string): string => p.replace('/link/', '/repo/')
-    expect(parseEslintReport(eslint('/link/a.ts'), '/repo', '', canonical).map((m) => m.path)).toEqual(['a.ts'])
+    expect(parseEslintReport(eslint('/link/a.ts'), '/repo', '', canonical).messages.map((m) => m.path)).toEqual(['a.ts'])
   })
 
   it('rejects an Istanbul report whose entry paths are from another checkout', () => {

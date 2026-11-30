@@ -5,7 +5,7 @@ export function coverageNotProvided(message?: string): CoverageSignal {
 }
 
 export function lintNotProvided(message?: string): LintSignal {
-  return { status: 'not-provided', ...(message === undefined ? {} : { message }), changedLines: null, otherLines: null, findings: [], omittedFindings: 0 }
+  return { status: 'not-provided', ...(message === undefined ? {} : { message }), changedLines: null, otherLines: null, findings: [], omittedFindings: 0, notLinted: [] }
 }
 
 export function vulnerabilitiesNotProvided(message?: string): VulnerabilitiesSignal {

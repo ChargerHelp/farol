@@ -62,6 +62,7 @@ describe('signals', () => {
         { path: 'src/lib/format.ts', line: 14, rule: 'no-nested-ternary', severity: 'warning', message: 'Do not nest ternary expressions.' },
       ],
       omittedFindings: 0,
+      notLinted: [],
     })
     expect(o.signals.coverage.status).toBe('not-provided')
   })
@@ -88,6 +89,7 @@ describe('signals', () => {
         { path: 'src/seed/view.tsx', line: 5, rule: 'lint/security/noDangerouslySetInnerHtml', severity: 'warning', message: 'Avoid passing content using the dangerouslySetInnerHTML prop.' },
       ],
       omittedFindings: 0,
+      notLinted: [],
     })
     expect(o.signals.security.findings.map((f) => [f.path, f.line, f.rule])).toEqual([
       ['src/seed/findings.ts', 7, 'eval'],
@@ -104,7 +106,7 @@ describe('signals', () => {
 
   it('an empty lint report (what Biome gives for a clean project) is ok with no findings', async () => {
     const o = await run('signals-biome', { eslint: 'empty.json' })
-    expect(o.signals.lint).toEqual({ status: 'ok', changedLines: { errors: 0, warnings: 0 }, otherLines: { errors: 0, warnings: 0 }, findings: [], omittedFindings: 0 })
+    expect(o.signals.lint).toEqual({ status: 'ok', changedLines: { errors: 0, warnings: 0 }, otherLines: { errors: 0, warnings: 0 }, findings: [], omittedFindings: 0, notLinted: [] })
   })
 
   it('suppressions: added directives and as any are found, the same text in strings is not', async () => {

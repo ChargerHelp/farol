@@ -26,16 +26,18 @@ export function reportPathToRepo(raw: string, repoRoot: string, projectPrefix: s
 export interface ReportHead {
   changed: readonly string[]
   exists: (path: string) => boolean
+  /** Whether a changed file is code outside the project directory that the project imports (a workspace package). */
+  importedOutside?: (path: string) => boolean
 }
 
 /**
  * The first report path written from another folder than the project directory: read from the project directory it
- * names no head file, but read as written it names a changed file of the project (from the repository root, a parent
- * or a child folder). Checking the head files keeps a project folder named like the project (`app/app/page.tsx`
+ * names no head file, but read as written it names a changed file of the project, or a changed file outside it that
+ * the project imports (from the repository root, a parent or a child folder). Checking the head files keeps a project folder named like the project (`app/app/page.tsx`
  * written as `app/page.tsx`) valid.
  */
 export function firstPathFromOtherFolder(paths: readonly string[], repoRoot: string, projectPrefix: string, head: ReportHead, canonical?: (path: string) => string): string | undefined {
-  const inProject = (path: string): boolean => projectPrefix === '' || path.startsWith(`${projectPrefix}/`)
+  const inProject = (path: string): boolean => projectPrefix === '' || path.startsWith(`${projectPrefix}/`) || head.importedOutside?.(path) === true
   return paths.find((raw) => {
     const asWritten = reportPathToRepo(raw, repoRoot, '', canonical)
     const mapped = reportPathToRepo(raw, repoRoot, projectPrefix, canonical)

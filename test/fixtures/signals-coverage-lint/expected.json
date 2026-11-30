@@ -177,7 +177,8 @@
           "message": "Do not nest ternary expressions."
         }
       ],
-      "omittedFindings": 0
+      "omittedFindings": 0,
+      "notLinted": []
     },
     "security": {
       "status": "ok",

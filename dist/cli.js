@@ -238365,7 +238365,7 @@ function coverageNotProvided(message) {
   return { status: "not-provided", ...message === void 0 ? {} : { message }, files: [], total: null, ignoredFiles: [] };
 }
 function lintNotProvided(message) {
-  return { status: "not-provided", ...message === void 0 ? {} : { message }, changedLines: null, otherLines: null, findings: [], omittedFindings: 0 };
+  return { status: "not-provided", ...message === void 0 ? {} : { message }, changedLines: null, otherLines: null, findings: [], omittedFindings: 0, notLinted: [] };
 }
 function vulnerabilitiesNotProvided(message) {
   return { status: "not-provided", ...message === void 0 ? {} : { message }, related: [], total: null };
@@ -238562,7 +238562,13 @@ var LintSignalSchema = external_exports.object({
   changedLines: external_exports.object({ errors: count, warnings: count }).strict().nullable(),
   otherLines: external_exports.object({ errors: count, warnings: count }).strict().nullable(),
   findings: external_exports.array(LintFindingSchema).max(50),
-  omittedFindings: count
+  omittedFindings: count,
+  /**
+   * Changed code files outside the project directory that the project imports, with added lines, that the lint
+   * report does not name: the linter did not read them (Biome, golangci-lint and ruff name only files with
+   * findings). Results written before this field read as none.
+   */
+  notLinted: external_exports.array(path2).default([])
 }).strict();
 var SUPPRESSION_KINDS = ["eslint-disable", "eslint-disable-line", "eslint-disable-next-line", "ts-ignore", "ts-expect-error", "ts-nocheck", "biome-ignore", "biome-ignore-all", "biome-ignore-start", "as-any", "any-annotation", "nolint", "lint-ignore", "nosec", "noqa", "type-ignore", "no-cover", "pyright-ignore", "pylint-disable"];
 var SuppressionsSignalSchema = external_exports.object({
@@ -239029,7 +239035,7 @@ function reportPathToRepo(raw, repoRoot2, projectPrefix, canonical2 = (x) => x) 
   return posix7.normalize(posix7.join(projectPrefix, p));
 }
 function firstPathFromOtherFolder(paths, repoRoot2, projectPrefix, head, canonical2) {
-  const inProject = (path3) => projectPrefix === "" || path3.startsWith(`${projectPrefix}/`);
+  const inProject = (path3) => projectPrefix === "" || path3.startsWith(`${projectPrefix}/`) || head.importedOutside?.(path3) === true;
   return paths.find((raw) => {
     const asWritten = reportPathToRepo(raw, repoRoot2, "", canonical2);
     const mapped = reportPathToRepo(raw, repoRoot2, projectPrefix, canonical2);
@@ -239613,16 +239619,18 @@ function parseEslintReport(text, repoRoot2, projectPrefix, canonical2) {
   if (!parsed.success) throw new ReportError('the ESLint report is not in the "eslint -f json" format');
   assertSameCheckout("ESLint", parsed.data.map((entry) => entry.filePath), repoRoot2, projectPrefix, canonical2);
   const messages = [];
+  const named = [];
   for (const entry of parsed.data) {
     const path3 = reportPathToRepo(entry.filePath, repoRoot2, projectPrefix, canonical2) ?? entry.filePath.replaceAll("\\", "/");
+    named.push(path3);
     for (const m of entry.messages) {
       if (m.severity !== 1 && m.severity !== 2) continue;
       messages.push({ path: path3, line: m.line, rule: m.ruleId ?? "(fatal)", severity: m.severity === 2 ? "error" : "warning", message: m.message });
     }
   }
-  return messages;
+  return { messages, named };
 }
-function lintSignal(messages, files) {
+function lintSignal(messages, files, importedOutside = () => false, named = messages.map((m) => m.path)) {
   const changedLines = /* @__PURE__ */ new Map();
   for (const f of files) if (f.status !== "deleted") changedLines.set(f.path, new Set(f.added.map((l) => l.line)));
   const onChanged = [];
@@ -239634,12 +239642,15 @@ function lintSignal(messages, files) {
   }
   onChanged.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "error" ? -1 : 1) || compareStrings(a.path, b.path) || a.line - b.line || compareStrings(a.rule, b.rule));
   const errors = onChanged.filter((f) => f.severity === "error").length;
+  const linted = new Set(named);
+  const notLinted = files.filter((f) => f.added.length > 0 && importedOutside(f.path) && !linted.has(f.path)).map((f) => f.path).sort(compareStrings);
   return {
     status: "ok",
     changedLines: { errors, warnings: onChanged.length - errors },
     otherLines: other,
     findings: onChanged.slice(0, MAX_FINDINGS),
-    omittedFindings: Math.max(0, onChanged.length - MAX_FINDINGS)
+    omittedFindings: Math.max(0, onChanged.length - MAX_FINDINGS),
+    notLinted
   };
 }
 
@@ -240060,18 +240071,21 @@ function computeSignals(ctx, inputs) {
   else if (es.kind === "error") lint = { ...lintNotProvided(es.message), status: "error" };
   else {
     try {
-      const head = { changed: inputs.files.map((f) => f.path), exists: inputs.headExists };
+      const head = { changed: inputs.files.map((f) => f.path), exists: inputs.headExists, importedOutside: inputs.importedOutside };
       if (isBiomeReport(es.text)) {
-        lint = lintSignal(parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical), inputs.files);
+        lint = lintSignal(parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical), inputs.files, inputs.importedOutside);
       } else if (isGolangciReport(es.text)) {
         const parsed = parseGolangciReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical);
         sast = parsed.sast;
-        lint = lintSignal(parsed.messages, inputs.files);
+        lint = lintSignal(parsed.messages, inputs.files, inputs.importedOutside);
       } else if (isRuffReport(es.text)) {
         const parsed = parseRuffReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical);
         sast = parsed.sast;
-        lint = lintSignal(parsed.messages, inputs.files);
-      } else lint = lintSignal(parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical), inputs.files);
+        lint = lintSignal(parsed.messages, inputs.files, inputs.importedOutside);
+      } else {
+        const parsed = parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical);
+        lint = lintSignal(parsed.messages, inputs.files, inputs.importedOutside, parsed.named);
+      }
     } catch (error62) {
       lint = { ...lintNotProvided(asError(error62)), status: "error" };
     }
@@ -252623,6 +252637,7 @@ function tsDeclGraph(input2) {
 }
 
 // src/cli/analyze.ts
+var isInProject = (prefix, path3) => prefix === "" || path3.startsWith(`${prefix}/`);
 function prFromEvent(env) {
   const path3 = env.GITHUB_EVENT_PATH;
   if (!path3) return null;
@@ -252813,6 +252828,7 @@ async function runAnalyze(ctx, options, deps) {
     }
     for (const f of result.files) if (f.status === "added" && (f.role === "source" || f.role === "barrel") && isScriptFile(f.path) && isDeclarationsOnlyModule(f.path, readHead(f.path) ?? "x(")) f.declarationsOnly = true;
     lap("classify");
+    const importedOutside = new Set(result.files.filter((f) => f.role === "source" && isCodeFile(f.path) && !isInProject(ctx.projectPrefix, f.path)).map((f) => f.path));
     const signalInputs = {
       files: signalFiles,
       roleOf,
@@ -252821,6 +252837,7 @@ async function runAnalyze(ctx, options, deps) {
       eslint: reportPath(ctx, options.eslint, ctx.config.signals.eslint),
       readHead,
       headExists,
+      importedOutside: (path3) => importedOutside.has(path3),
       ...lang ? { lang } : {},
       coverageIgnored: createIgnoreOf(ctx, options.coverageIgnore ?? [], ctx.config.signals.coverageIgnore),
       audit: reportPath(ctx, options.audit, ctx.config.signals.audit),
@@ -253419,6 +253436,8 @@ var TEXT = {
   lintLabel: "Lint on changed lines",
   lintValue: (errors, warnings) => `${plural2(errors, "error", "errors")}, ${plural2(warnings, "warning", "warnings")}`,
   lintOther: (errors, warnings) => `outside the changed lines: ${plural2(errors, "error", "errors")}, ${plural2(warnings, "warning", "warnings")}`,
+  lintNotLinted: (n) => `not linted: ${plural2(n, "file", "files")} outside the project`,
+  lintNotLintedFile: "not linted",
   severity: { error: "error", warning: "warning" },
   suppressionsLabel: "Added suppressions",
   none: "none",
@@ -253539,6 +253558,7 @@ var HTML_TEXT = {
   lintTitle: "Lint on changed lines",
   lintCols: ["Location", "Severity", "Rule", "Message"],
   lintSummary: (e, w, oe, ow) => `${e} error(s) and ${w} warning(s) on changed lines; ${oe} error(s) and ${ow} warning(s) elsewhere in the files.`,
+  lintNotLinted: (n) => `${n} changed file(s) outside the project were not linted: the lint report does not name them.`,
   omitted: (n) => `and ${n} more finding(s) not listed in the JSON`,
   suppressionsTitle: "Added suppressions",
   suppressionsCols: ["Location", "Kind", "Line"],
@@ -253930,8 +253950,9 @@ function signalsSection(o, limit, l) {
   const lintStatus = statusText(lint);
   if (lintStatus !== void 0 || lint.changedLines === null) lines.push(`- **${TEXT.lintLabel}:** ${lintStatus ?? TEXT.notVerified}`);
   else {
-    const other = lint.otherLines && lint.otherLines.errors + lint.otherLines.warnings > 0 ? ` (${TEXT.lintOther(lint.otherLines.errors, lint.otherLines.warnings)})` : "";
-    lines.push(`- **${TEXT.lintLabel}:** ${TEXT.lintValue(lint.changedLines.errors, lint.changedLines.warnings)}${other}`);
+    const notes = [lint.otherLines && lint.otherLines.errors + lint.otherLines.warnings > 0 ? TEXT.lintOther(lint.otherLines.errors, lint.otherLines.warnings) : "", lint.notLinted.length > 0 ? TEXT.lintNotLinted(lint.notLinted.length) : ""].filter((n) => n !== "");
+    lines.push(`- **${TEXT.lintLabel}:** ${TEXT.lintValue(lint.changedLines.errors, lint.changedLines.warnings)}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`);
+    lines.push(...limited(lint.notLinted, limit, (p) => `${fileMd(l, p)} (${TEXT.lintNotLintedFile})`, "  "));
     const shown = lint.findings.slice(0, limit);
     for (const f of shown) lines.push(`  - ${locationMd(l, f.path, f.line)} ${TEXT.severity[f.severity]} ${code(f.rule)}: ${esc3(f.message, 160)}`);
     const hidden = lint.findings.length - shown.length + lint.omittedFindings;
@@ -255268,7 +255289,8 @@ function lintSection(o, h) {
   const l = o.signals.lint;
   const status3 = signalStatus(l);
   if (status3 || !l.changedLines || !l.otherLines) return `<div id="lint"><h3>${HTML_TEXT.lintTitle}</h3>${status3 ?? ""}</div>`;
-  const summary = `<p class="small">${esc8(HTML_TEXT.lintSummary(l.changedLines.errors, l.changedLines.warnings, l.otherLines.errors, l.otherLines.warnings))}</p>`;
+  const notLinted = l.notLinted.length > 0 ? ` ${HTML_TEXT.lintNotLinted(l.notLinted.length)}` : "";
+  const summary = `<p class="small">${esc8(`${HTML_TEXT.lintSummary(l.changedLines.errors, l.changedLines.warnings, l.otherLines.errors, l.otherLines.warnings)}${notLinted}`)}</p>`;
   const table3 = h.table(HTML_TEXT.lintCols, l.findings, (f) => `<tr><td>${h.loc(f.path, f.line)}</td><td><span class="tag ${f.severity === "error" ? "no" : ""}">${esc8(f.severity)}</span></td><td><code>${esc8(f.rule)}</code></td><td>${esc8(f.message)}</td></tr>`);
   const omitted = l.omittedFindings > 0 ? `<p class="muted small">${HTML_TEXT.omitted(l.omittedFindings)}</p>` : "";
   return `<div id="lint"><h3>${HTML_TEXT.lintTitle}</h3>${summary}${table3}${omitted}</div>`;
