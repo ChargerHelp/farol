@@ -301,6 +301,7 @@ describe('lint on changed lines of workspace packages', () => {
     const o = await analyzeWithLint(repo, [ignored])
     expect(roleOf(o, THING)).toBe('source')
     expect(o.signals.lint.notLinted).toEqual([THING])
+    expect(o.signals.lint.otherLines).toEqual({ errors: 0, warnings: 0 })
   }, 60_000)
 
   it('an ESLint report that lists the package file without messages counts it as linted', async () => {

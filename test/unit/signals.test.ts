@@ -88,8 +88,9 @@ describe('not linted', () => {
   it('does not count a file ESLint ignored as linted, but counts a clean file it linted', () => {
     const ignored = { filePath: '/repo/packages/a/y.ts', messages: [{ ruleId: null, fatal: false, severity: 1, message: 'File ignored because outside of base path.' }] }
     const clean = { filePath: '/repo/packages/b/x.ts', messages: [] }
-    const { named } = parseEslintReport(JSON.stringify([ignored, clean]), '/repo', 'apps/web')
+    const { messages, named } = parseEslintReport(JSON.stringify([ignored, clean]), '/repo', 'apps/web')
     expect(notLintedFiles([changed('packages/a/y.ts', [1]), changed('packages/b/x.ts', [1])], imported, named)).toEqual(['packages/a/y.ts'])
+    expect(messages).toEqual([])
   })
 })
 

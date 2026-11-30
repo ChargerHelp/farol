@@ -27,7 +27,8 @@ export interface LintMessage {
 /**
  * Parses `eslint -f json` output; messages with severity 0 (off) are dropped. `named` holds every file the report
  * lists, also files without messages (ESLint names every file it linted), except files ESLint ignored: their only
- * message is a warning with no rule, no line and no `fatal` ("File ignored because outside of base path.").
+ * message is a warning with no rule, no line and no `fatal` ("File ignored because outside of base path."). That
+ * notice is not a finding, so an ignored file adds no message either.
  */
 export function parseEslintReport(text: string, repoRoot: string, projectPrefix: string, canonical?: (path: string) => string): { messages: LintMessage[]; named: string[] } {
   const raw = parseJson(text, 'ESLint')
@@ -39,7 +40,8 @@ export function parseEslintReport(text: string, repoRoot: string, projectPrefix:
   for (const entry of parsed.data) {
     const path = reportPathToRepo(entry.filePath, repoRoot, projectPrefix, canonical) ?? entry.filePath.replaceAll('\\', '/')
     const ignored = entry.messages.length > 0 && entry.messages.every((m) => m.ruleId == null && m.fatal !== true && m.line === undefined)
-    if (!ignored) named.push(path)
+    if (ignored) continue
+    named.push(path)
     for (const m of entry.messages) {
       if (m.severity !== 1 && m.severity !== 2) continue
       messages.push({ path, line: m.line, rule: m.ruleId ?? '(fatal)', severity: m.severity === 2 ? 'error' : 'warning', message: m.message })

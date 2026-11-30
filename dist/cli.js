@@ -239626,7 +239626,8 @@ function parseEslintReport(text, repoRoot2, projectPrefix, canonical2) {
   for (const entry of parsed.data) {
     const path3 = reportPathToRepo(entry.filePath, repoRoot2, projectPrefix, canonical2) ?? entry.filePath.replaceAll("\\", "/");
     const ignored = entry.messages.length > 0 && entry.messages.every((m) => m.ruleId == null && m.fatal !== true && m.line === void 0);
-    if (!ignored) named.push(path3);
+    if (ignored) continue;
+    named.push(path3);
     for (const m of entry.messages) {
       if (m.severity !== 1 && m.severity !== 2) continue;
       messages.push({ path: path3, line: m.line, rule: m.ruleId ?? "(fatal)", severity: m.severity === 2 ? "error" : "warning", message: m.message });
