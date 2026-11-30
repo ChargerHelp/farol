@@ -178,7 +178,7 @@ Biome writes paths relative to the folder it runs in, so run it in the project d
 - A changed code file outside the project directory that the project imports (a workspace package) is listed as
   "not linted" when the report does not name it. A clean package file that Biome did lint also shows as "not linted":
   the report cannot tell the two apart. ESLint reports name every linted file, so a clean package file that ESLint
-  linted counts as linted.
+  linted counts as linted (a file ESLint ignored does not).
 
 golangci-lint writes paths relative to its configuration file by default (`run.relative-path-mode: cfg`), so pass
 `--path-mode=abs` (or, when golangci-lint runs in another checkout folder such as a container, set

@@ -22,27 +22,32 @@ export function reportPathToRepo(raw: string, repoRoot: string, projectPrefix: s
   return posix.normalize(posix.join(projectPrefix, p))
 }
 
+/** Whether a repo-relative path is in the project directory (`prefix`, empty for the repository root). */
+export function isInProject(prefix: string, path: string): boolean {
+  return prefix === '' || path.startsWith(`${prefix}/`)
+}
+
 /** The head commit as a report reader needs it: the changed files (repo-relative) and whether a path is a file. */
 export interface ReportHead {
   changed: readonly string[]
   exists: (path: string) => boolean
   /** Whether a changed file is code outside the project directory that the project imports (a workspace package). */
-  importedOutside?: (path: string) => boolean
+  importedOutside: (path: string) => boolean
 }
 
 /**
  * The first report path written from another folder than the project directory: read from the project directory it
- * names no head file, but read as written it names a changed file of the project, or a changed file outside it that
- * the project imports (from the repository root, a parent or a child folder). Checking the head files keeps a project folder named like the project (`app/app/page.tsx`
+ * names no head file, but read as written it names a changed file of the project, or a changed file outside it
+ * that the project imports (from the repository root, a parent or a child folder). Checking the head files keeps a project folder named like the project (`app/app/page.tsx`
  * written as `app/page.tsx`) valid.
  */
 export function firstPathFromOtherFolder(paths: readonly string[], repoRoot: string, projectPrefix: string, head: ReportHead, canonical?: (path: string) => string): string | undefined {
-  const inProject = (path: string): boolean => projectPrefix === '' || path.startsWith(`${projectPrefix}/`) || head.importedOutside?.(path) === true
+  const inScope = (path: string): boolean => isInProject(projectPrefix, path) || head.importedOutside(path)
   return paths.find((raw) => {
     const asWritten = reportPathToRepo(raw, repoRoot, '', canonical)
     const mapped = reportPathToRepo(raw, repoRoot, projectPrefix, canonical)
     if (asWritten === undefined || mapped === undefined) return false
-    const namesChangedFile = head.changed.some((c) => c !== mapped && inProject(c) && (c === asWritten || c.endsWith(`/${asWritten}`)))
+    const namesChangedFile = head.changed.some((c) => c !== mapped && inScope(c) && (c === asWritten || c.endsWith(`/${asWritten}`)))
     return namesChangedFile && !head.exists(mapped)
   })
 }

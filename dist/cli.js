@@ -239034,13 +239034,16 @@ function reportPathToRepo(raw, repoRoot2, projectPrefix, canonical2 = (x) => x) 
   }
   return posix7.normalize(posix7.join(projectPrefix, p));
 }
+function isInProject(prefix, path3) {
+  return prefix === "" || path3.startsWith(`${prefix}/`);
+}
 function firstPathFromOtherFolder(paths, repoRoot2, projectPrefix, head, canonical2) {
-  const inProject = (path3) => projectPrefix === "" || path3.startsWith(`${projectPrefix}/`) || head.importedOutside?.(path3) === true;
+  const inScope = (path3) => isInProject(projectPrefix, path3) || head.importedOutside(path3);
   return paths.find((raw) => {
     const asWritten = reportPathToRepo(raw, repoRoot2, "", canonical2);
     const mapped = reportPathToRepo(raw, repoRoot2, projectPrefix, canonical2);
     if (asWritten === void 0 || mapped === void 0) return false;
-    const namesChangedFile = head.changed.some((c) => c !== mapped && inProject(c) && (c === asWritten || c.endsWith(`/${asWritten}`)));
+    const namesChangedFile = head.changed.some((c) => c !== mapped && inScope(c) && (c === asWritten || c.endsWith(`/${asWritten}`)));
     return namesChangedFile && !head.exists(mapped);
   });
 }
@@ -239610,7 +239613,7 @@ var MAX_FINDINGS = 50;
 var EslintReport = external_exports.array(
   external_exports.object({
     filePath: external_exports.string(),
-    messages: external_exports.array(external_exports.object({ ruleId: external_exports.string().nullable().optional(), severity: external_exports.number(), message: external_exports.string(), line: external_exports.number().int().optional() }).loose())
+    messages: external_exports.array(external_exports.object({ ruleId: external_exports.string().nullable().optional(), fatal: external_exports.boolean().optional(), severity: external_exports.number(), message: external_exports.string(), line: external_exports.number().int().optional() }).loose())
   }).loose()
 );
 function parseEslintReport(text, repoRoot2, projectPrefix, canonical2) {
@@ -239622,7 +239625,8 @@ function parseEslintReport(text, repoRoot2, projectPrefix, canonical2) {
   const named = [];
   for (const entry of parsed.data) {
     const path3 = reportPathToRepo(entry.filePath, repoRoot2, projectPrefix, canonical2) ?? entry.filePath.replaceAll("\\", "/");
-    named.push(path3);
+    const ignored = entry.messages.length > 0 && entry.messages.every((m) => m.ruleId == null && m.fatal !== true && m.line === void 0);
+    if (!ignored) named.push(path3);
     for (const m of entry.messages) {
       if (m.severity !== 1 && m.severity !== 2) continue;
       messages.push({ path: path3, line: m.line, rule: m.ruleId ?? "(fatal)", severity: m.severity === 2 ? "error" : "warning", message: m.message });
@@ -239630,7 +239634,11 @@ function parseEslintReport(text, repoRoot2, projectPrefix, canonical2) {
   }
   return { messages, named };
 }
-function lintSignal(messages, files, importedOutside = () => false, named = messages.map((m) => m.path)) {
+function notLintedFiles(files, importedOutside, named) {
+  const linted = new Set(named);
+  return files.filter((f) => f.added.length > 0 && importedOutside(f.path) && !linted.has(f.path)).map((f) => f.path).sort(compareStrings);
+}
+function lintSignal(messages, files, notLinted) {
   const changedLines = /* @__PURE__ */ new Map();
   for (const f of files) if (f.status !== "deleted") changedLines.set(f.path, new Set(f.added.map((l) => l.line)));
   const onChanged = [];
@@ -239642,15 +239650,13 @@ function lintSignal(messages, files, importedOutside = () => false, named = mess
   }
   onChanged.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "error" ? -1 : 1) || compareStrings(a.path, b.path) || a.line - b.line || compareStrings(a.rule, b.rule));
   const errors = onChanged.filter((f) => f.severity === "error").length;
-  const linted = new Set(named);
-  const notLinted = files.filter((f) => f.added.length > 0 && importedOutside(f.path) && !linted.has(f.path)).map((f) => f.path).sort(compareStrings);
   return {
     status: "ok",
     changedLines: { errors, warnings: onChanged.length - errors },
     otherLines: other,
     findings: onChanged.slice(0, MAX_FINDINGS),
     omittedFindings: Math.max(0, onChanged.length - MAX_FINDINGS),
-    notLinted
+    notLinted: [...notLinted]
   };
 }
 
@@ -240072,20 +240078,20 @@ function computeSignals(ctx, inputs) {
   else {
     try {
       const head = { changed: inputs.files.map((f) => f.path), exists: inputs.headExists, importedOutside: inputs.importedOutside };
+      let report;
       if (isBiomeReport(es.text)) {
-        lint = lintSignal(parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical), inputs.files, inputs.importedOutside);
+        const messages = parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical);
+        report = { messages, named: messages.map((m) => m.path) };
       } else if (isGolangciReport(es.text)) {
         const parsed = parseGolangciReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical);
         sast = parsed.sast;
-        lint = lintSignal(parsed.messages, inputs.files, inputs.importedOutside);
+        report = { messages: parsed.messages, named: parsed.messages.map((m) => m.path) };
       } else if (isRuffReport(es.text)) {
         const parsed = parseRuffReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical);
         sast = parsed.sast;
-        lint = lintSignal(parsed.messages, inputs.files, inputs.importedOutside);
-      } else {
-        const parsed = parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical);
-        lint = lintSignal(parsed.messages, inputs.files, inputs.importedOutside, parsed.named);
-      }
+        report = { messages: parsed.messages, named: parsed.messages.map((m) => m.path) };
+      } else report = parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical);
+      lint = lintSignal(report.messages, inputs.files, notLintedFiles(inputs.files, inputs.importedOutside, report.named));
     } catch (error62) {
       lint = { ...lintNotProvided(asError(error62)), status: "error" };
     }
@@ -252637,7 +252643,6 @@ function tsDeclGraph(input2) {
 }
 
 // src/cli/analyze.ts
-var isInProject = (prefix, path3) => prefix === "" || path3.startsWith(`${prefix}/`);
 function prFromEvent(env) {
   const path3 = env.GITHUB_EVENT_PATH;
   if (!path3) return null;
@@ -252765,6 +252770,7 @@ async function runAnalyze(ctx, options, deps) {
     let readHead;
     let headExists;
     let lang;
+    let graphNodes;
     let headRoutes;
     let contracts;
     if (ctx.config.language !== "typescript") {
@@ -252775,6 +252781,7 @@ async function runAnalyze(ctx, options, deps) {
       Object.assign(timings, wsTimings);
       t = deps.clock();
       roleOf = createAnalysisRoleOf(ctx, langWs.graph.nodes);
+      graphNodes = new Set(langWs.graph.nodes);
       const { manifests, otherManifests } = await projectAndOtherManifests(ctx, signalFiles, roleOf, mb, meta3.head.sha);
       const headContents = await readFiles(ctx.repoRoot, meta3.head.sha, files.filter((f) => f.status !== "deleted").map((f) => f.path));
       const headFiles = new Set(await listFiles(ctx.repoRoot, meta3.head.sha));
@@ -252792,6 +252799,7 @@ async function runAnalyze(ctx, options, deps) {
       Object.assign(timings, wsTimings);
       t = deps.clock();
       roleOf = createAnalysisRoleOf(ctx, ws.graph.nodes, ws.backend);
+      graphNodes = new Set(ws.graph.nodes);
       readHead = (path3) => ws.fs.readFile(posix17.join(toPosix(ctx.repoRoot), path3));
       headExists = (path3) => ws.fs.fileExists(posix17.join(toPosix(ctx.repoRoot), path3));
       const compared = comparedFiles(files, roleOf);
@@ -252828,7 +252836,7 @@ async function runAnalyze(ctx, options, deps) {
     }
     for (const f of result.files) if (f.status === "added" && (f.role === "source" || f.role === "barrel") && isScriptFile(f.path) && isDeclarationsOnlyModule(f.path, readHead(f.path) ?? "x(")) f.declarationsOnly = true;
     lap("classify");
-    const importedOutside = new Set(result.files.filter((f) => f.role === "source" && isCodeFile(f.path) && !isInProject(ctx.projectPrefix, f.path)).map((f) => f.path));
+    const importedOutside = new Set(signalFiles.filter((f) => !isInProject(ctx.projectPrefix, f.path) && isCodeFile(f.path) && graphNodes.has(f.path)).map((f) => f.path));
     const signalInputs = {
       files: signalFiles,
       roleOf,
@@ -253950,7 +253958,9 @@ function signalsSection(o, limit, l) {
   const lintStatus = statusText(lint);
   if (lintStatus !== void 0 || lint.changedLines === null) lines.push(`- **${TEXT.lintLabel}:** ${lintStatus ?? TEXT.notVerified}`);
   else {
-    const notes = [lint.otherLines && lint.otherLines.errors + lint.otherLines.warnings > 0 ? TEXT.lintOther(lint.otherLines.errors, lint.otherLines.warnings) : "", lint.notLinted.length > 0 ? TEXT.lintNotLinted(lint.notLinted.length) : ""].filter((n) => n !== "");
+    const notes = [];
+    if (lint.otherLines && lint.otherLines.errors + lint.otherLines.warnings > 0) notes.push(TEXT.lintOther(lint.otherLines.errors, lint.otherLines.warnings));
+    if (lint.notLinted.length > 0) notes.push(TEXT.lintNotLinted(lint.notLinted.length));
     lines.push(`- **${TEXT.lintLabel}:** ${TEXT.lintValue(lint.changedLines.errors, lint.changedLines.warnings)}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`);
     lines.push(...limited(lint.notLinted, limit, (p) => `${fileMd(l, p)} (${TEXT.lintNotLintedFile})`, "  "));
     const shown = lint.findings.slice(0, limit);

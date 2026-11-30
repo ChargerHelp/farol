@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChangedFile } from '../../src/git/types.js'
 import { coverageSignal, parseCoverageReport, ReportError } from '../../src/signals/coverage.js'
-import { lintSignal, parseEslintReport } from '../../src/signals/lint.js'
+import { lintSignal, notLintedFiles, parseEslintReport } from '../../src/signals/lint.js'
 import { reportPathToRepo, toRanges } from '../../src/signals/paths.js'
 import { testsModifiedSignal } from '../../src/signals/tests-modified.js'
 
@@ -63,7 +63,7 @@ describe('lint', () => {
   it('caps findings at 50 and counts the rest', () => {
     const messages = Array.from({ length: 60 }, (_, i) => ({ ruleId: 'r', severity: i % 2 === 0 ? 2 : 1, message: 'm', line: i + 1 }))
     const parsed = parseEslintReport(JSON.stringify([{ filePath: '/repo/src/a.ts', messages }]), '/repo', '')
-    const s = lintSignal(parsed.messages, [changed('src/a.ts', Array.from({ length: 60 }, (_, i) => i + 1))])
+    const s = lintSignal(parsed.messages, [changed('src/a.ts', Array.from({ length: 60 }, (_, i) => i + 1))], [])
     expect(s.changedLines).toEqual({ errors: 30, warnings: 30 })
     expect(s.findings).toHaveLength(50)
     expect(s.omittedFindings).toBe(10)
@@ -74,6 +74,22 @@ describe('lint', () => {
   it('names fatal parse errors', () => {
     const parsed = parseEslintReport(JSON.stringify([{ filePath: '/repo/a.ts', messages: [{ ruleId: null, fatal: true, severity: 2, message: 'Parsing error', line: 1 }] }]), '/repo', '')
     expect(parsed.messages[0]?.rule).toBe('(fatal)')
+  })
+})
+
+describe('not linted', () => {
+  const imported = (path: string): boolean => path.startsWith('packages/')
+
+  it('lists imported outside files with added lines that the report does not name, sorted', () => {
+    const files = [changed('packages/b/x.ts', [1]), changed('packages/a/y.ts', [2]), changed('packages/c/named.ts', [1]), changed('packages/d/removed.ts', []), changed('src/own.ts', [1])]
+    expect(notLintedFiles(files, imported, ['packages/c/named.ts'])).toEqual(['packages/a/y.ts', 'packages/b/x.ts'])
+  })
+
+  it('does not count a file ESLint ignored as linted, but counts a clean file it linted', () => {
+    const ignored = { filePath: '/repo/packages/a/y.ts', messages: [{ ruleId: null, fatal: false, severity: 1, message: 'File ignored because outside of base path.' }] }
+    const clean = { filePath: '/repo/packages/b/x.ts', messages: [] }
+    const { named } = parseEslintReport(JSON.stringify([ignored, clean]), '/repo', 'apps/web')
+    expect(notLintedFiles([changed('packages/a/y.ts', [1]), changed('packages/b/x.ts', [1])], imported, named)).toEqual(['packages/a/y.ts'])
   })
 })
 

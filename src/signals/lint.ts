@@ -11,7 +11,7 @@ const EslintReport = z.array(
   z
     .object({
       filePath: z.string(),
-      messages: z.array(z.object({ ruleId: z.string().nullable().optional(), severity: z.number(), message: z.string(), line: z.number().int().optional() }).loose()),
+      messages: z.array(z.object({ ruleId: z.string().nullable().optional(), fatal: z.boolean().optional(), severity: z.number(), message: z.string(), line: z.number().int().optional() }).loose()),
     })
     .loose(),
 )
@@ -26,7 +26,8 @@ export interface LintMessage {
 
 /**
  * Parses `eslint -f json` output; messages with severity 0 (off) are dropped. `named` holds every file the report
- * lists, also files without messages: ESLint names every file it linted.
+ * lists, also files without messages (ESLint names every file it linted), except files ESLint ignored: their only
+ * message is a warning with no rule, no line and no `fatal` ("File ignored because outside of base path.").
  */
 export function parseEslintReport(text: string, repoRoot: string, projectPrefix: string, canonical?: (path: string) => string): { messages: LintMessage[]; named: string[] } {
   const raw = parseJson(text, 'ESLint')
@@ -37,7 +38,8 @@ export function parseEslintReport(text: string, repoRoot: string, projectPrefix:
   const named: string[] = []
   for (const entry of parsed.data) {
     const path = reportPathToRepo(entry.filePath, repoRoot, projectPrefix, canonical) ?? entry.filePath.replaceAll('\\', '/')
-    named.push(path)
+    const ignored = entry.messages.length > 0 && entry.messages.every((m) => m.ruleId == null && m.fatal !== true && m.line === undefined)
+    if (!ignored) named.push(path)
     for (const m of entry.messages) {
       if (m.severity !== 1 && m.severity !== 2) continue
       messages.push({ path, line: m.line, rule: m.ruleId ?? '(fatal)', severity: m.severity === 2 ? 'error' : 'warning', message: m.message })
@@ -47,11 +49,16 @@ export function parseEslintReport(text: string, repoRoot: string, projectPrefix:
 }
 
 /**
- * Lint findings on changed lines (they count) versus other lines of the reported files (context only). A changed file
- * that `importedOutside` accepts, with added lines, is not linted when the report names it nowhere: `named` defaults
- * to the files of the findings, since most formats list only those.
+ * Changed files with added lines that `importedOutside` accepts and the lint report does not name (`named`: the
+ * files the report lists), sorted: the linter did not read them.
  */
-export function lintSignal(messages: readonly LintMessage[], files: readonly ChangedFile[], importedOutside: (path: string) => boolean = () => false, named: readonly string[] = messages.map((m) => m.path)): LintSignal {
+export function notLintedFiles(files: readonly ChangedFile[], importedOutside: (path: string) => boolean, named: readonly string[]): string[] {
+  const linted = new Set(named)
+  return files.filter((f) => f.added.length > 0 && importedOutside(f.path) && !linted.has(f.path)).map((f) => f.path).sort(compareStrings)
+}
+
+/** Lint findings on changed lines (they count) versus other lines of the reported files (context only). */
+export function lintSignal(messages: readonly LintMessage[], files: readonly ChangedFile[], notLinted: readonly string[]): LintSignal {
   const changedLines = new Map<string, Set<number>>()
   for (const f of files) if (f.status !== 'deleted') changedLines.set(f.path, new Set(f.added.map((l) => l.line)))
   const onChanged: LintFinding[] = []
@@ -63,14 +70,12 @@ export function lintSignal(messages: readonly LintMessage[], files: readonly Cha
   }
   onChanged.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1) || compareStrings(a.path, b.path) || a.line - b.line || compareStrings(a.rule, b.rule))
   const errors = onChanged.filter((f) => f.severity === 'error').length
-  const linted = new Set(named)
-  const notLinted = files.filter((f) => f.added.length > 0 && importedOutside(f.path) && !linted.has(f.path)).map((f) => f.path).sort(compareStrings)
   return {
     status: 'ok',
     changedLines: { errors, warnings: onChanged.length - errors },
     otherLines: other,
     findings: onChanged.slice(0, MAX_FINDINGS),
     omittedFindings: Math.max(0, onChanged.length - MAX_FINDINGS),
-    notLinted,
+    notLinted: [...notLinted],
   }
 }

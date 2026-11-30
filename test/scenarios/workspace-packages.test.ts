@@ -223,7 +223,7 @@ async function analyzeWithLint(repo: TestRepo, report: unknown): Promise<Output>
 
 const roleOf = (o: Output, path: string): string | undefined => o.files.find((f) => f.path === path)?.role
 const THING = 'packages/lib/src/thing.ts'
-/** Head content of `thing.ts` with a lint error on line 2 (changed) and line 1 unchanged. */
+/** Head content of `thing.ts`: line 1 unchanged, line 2 added. */
 const changeThingTwoLines = (r: TestRepo): void => { r.write(THING, "export const thing = 'thing'\nexport const more = 'more'\n") }
 
 describe('lint on changed lines of workspace packages', () => {
@@ -282,6 +282,25 @@ describe('lint on changed lines of workspace packages', () => {
     for (const path of ['packages/lib/src/index.ts', 'packages/lib/src/node.ts', THING]) expect([path, roleOf(o, path)]).toEqual([path, 'source'])
     expect(o.signals.lint.notLinted).toEqual(['packages/lib/src/index.ts', THING])
     expect(renderReport(o)).toContain('(not linted: 2 files outside the project)')
+  }, 60_000)
+
+  it('lists an imported package file that roles.global names', async () => {
+    const setup = (r: TestRepo): void => {
+      const config = JSON.parse(r.read('apps/a/farol.config.json')) as { roles: { global: string[] } }
+      config.roles.global.push(`../../${THING}`)
+      r.write('apps/a/farol.config.json', JSON.stringify(config, null, 2))
+    }
+    const o = await analyzeWithLint(workspace(changeThing, { setup }), [])
+    expect(roleOf(o, THING)).toBe('global')
+    expect(o.signals.lint.notLinted).toEqual([THING])
+  }, 60_000)
+
+  it('an ESLint result for a file ESLint ignored does not count the file as linted', async () => {
+    const repo = workspace(changeThing)
+    const ignored = { filePath: realpathSync(join(repo.dir, THING)), messages: [{ ruleId: null, fatal: false, severity: 1, message: 'File ignored because outside of base path.' }], errorCount: 0, warningCount: 1 }
+    const o = await analyzeWithLint(repo, [ignored])
+    expect(roleOf(o, THING)).toBe('source')
+    expect(o.signals.lint.notLinted).toEqual([THING])
   }, 60_000)
 
   it('an ESLint report that lists the package file without messages counts it as linted', async () => {

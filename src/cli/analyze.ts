@@ -30,7 +30,7 @@ import { baseDecls, tsDeclGraph } from '../project/decls.js'
 import { declImpacts } from '../decls/impact.js'
 import { createGeneratedMatcher, createGeneratorInputOf, type AnalysisRole } from '../classify/roles.js'
 import { KEY_SEPARATOR } from '../routes/paths.js'
-import { isCodeFile } from '../signals/paths.js'
+import { isCodeFile, isInProject } from '../signals/paths.js'
 
 export interface AnalyzeOptions {
   base: string
@@ -64,8 +64,6 @@ export interface AnalyzeDeps {
   clock: () => number
   env: NodeJS.ProcessEnv
 }
-
-const isInProject = (prefix: string, path: string): boolean => prefix === '' || path.startsWith(`${prefix}/`)
 
 /** PR number of the GitHub Actions `pull_request` event, when farol runs in one. */
 export function prFromEvent(env: NodeJS.ProcessEnv): number | null {
@@ -225,6 +223,7 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
     let readHead: (path: string) => string | undefined
     let headExists: (path: string) => boolean
     let lang: SignalInputs['lang']
+    let graphNodes: ReadonlySet<string>
     let headRoutes: RouteTable
     let contracts: Output['contracts']
     if (ctx.config.language !== 'typescript') {
@@ -235,6 +234,7 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
       Object.assign(timings, wsTimings)
       t = deps.clock()
       roleOf = createAnalysisRoleOf(ctx, langWs.graph.nodes)
+      graphNodes = new Set(langWs.graph.nodes)
       const { manifests, otherManifests } = await projectAndOtherManifests(ctx, signalFiles, roleOf, mb, meta.head.sha)
       const headContents = await readFiles(ctx.repoRoot, meta.head.sha, files.filter((f) => f.status !== 'deleted').map((f) => f.path))
       const headFiles = new Set(await listFiles(ctx.repoRoot, meta.head.sha))
@@ -252,6 +252,7 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
       Object.assign(timings, wsTimings)
       t = deps.clock()
       roleOf = createAnalysisRoleOf(ctx, ws.graph.nodes, ws.backend)
+      graphNodes = new Set(ws.graph.nodes)
       readHead = (path) => ws.fs.readFile(posix.join(toPosix(ctx.repoRoot), path))
       headExists = (path) => ws.fs.fileExists(posix.join(toPosix(ctx.repoRoot), path))
       const compared = comparedFiles(files, roleOf)
@@ -291,8 +292,8 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
     // Added files that only declare things weigh almost nothing in the merge score.
     for (const f of result.files) if (f.status === 'added' && (f.role === 'source' || f.role === 'barrel') && isScriptFile(f.path) && isDeclarationsOnlyModule(f.path, readHead(f.path) ?? 'x(')) f.declarationsOnly = true
     lap('classify')
-    // Classification resolves a file outside the project to `source` only when the project imports it.
-    const importedOutside = new Set(result.files.filter((f) => f.role === 'source' && isCodeFile(f.path) && !isInProject(ctx.projectPrefix, f.path)).map((f) => f.path))
+    // Code outside the project directory that the project imports: a file of its import graph, whatever its role.
+    const importedOutside = new Set(signalFiles.filter((f) => !isInProject(ctx.projectPrefix, f.path) && isCodeFile(f.path) && graphNodes.has(f.path)).map((f) => f.path))
     const signalInputs: SignalInputs = {
       files: signalFiles,
       roleOf,
