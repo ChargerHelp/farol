@@ -1052,6 +1052,27 @@ Every decision not covered by `docs/SPEC.md`. One entry per decision: problem, o
 - **Workflows:** parallel jobs of several projects on one PR need the project in `concurrency.group`; the example workflows are single-project and group by PR only. The empwr-platform workflow change is CHA-14805.
 - **Reason:** CHA-15688 (S4a, blocks the second project of CHA-14805).
 
+## 2026-11-30 — Ruby: no language server, Brakeman report only, no Packwerk
+
+- **Question:** can a Ruby language server or another Ruby static analysis tool give farol better information than the Prism helper of the R0 spike (2026-11-05)?
+- **Language servers (Ruby LSP, Solargraph, Sorbet, Steep): not used.**
+  - The R0 no-go on endpoints did not come from missing types. The typed strategy still reached more than 20% of routes on 86% of PRs: classes such as `Issue` are used in most of `api/v2`, so a correct list is nearly every endpoint. Better types do not change that.
+  - The Rails parts that strict reach missed (callbacks, MCP tools, view components) need the app booted. The `ruby-lsp-rails` add-on boots the app, and Tapioca and `rbs_rails` load it to make type files. Farol never executes code of the analyzed repo.
+  - The Language Server Protocol answers one editor question at a time. Farol runs as a batch job.
+  - Not checked against vendor docs: the claims on Ruby LSP, Solargraph, Sorbet, Tapioca and `rbs_rails`.
+- **Brakeman (checked in `presidentbeef/brakeman` on 2026-11-30):**
+  - It does not run the app. It parses source with Prism or RubyParser (`lib/brakeman/file_parser.rb`) and reads `config/environment.rb` as source (`lib/brakeman/scanner.rb`).
+  - It writes `json`, `sarif` and `codeclimate` reports. `--compare old.json` lists new and fixed warnings (`README.md`).
+  - It does not use `routes.rb` by default: it treats every controller method as an action, and its docs send users to `rake routes` for the real list (`OPTIONS.md`). It gives no endpoint list for farol.
+  - **Decision:** R4 keeps Brakeman as a report reader. Farol reads the JSON report of the repo's own CI run and does not run Brakeman. The same goes for RuboCop: `.rubocop.yml` can `require:` gems and local files, so running it executes code of the repo.
+- **Packwerk (checked in `Shopify/packwerk` on 2026-11-30): not used.**
+  - It boots the app: `lib/packwerk/rails_load_paths.rb` runs `require "#{root}/config/environment"` to get the autoload paths, and `USAGE.md` says "`packwerk` loads `Rails`".
+  - It tracks constant references only. Method calls and objects passed around are ignored. Custom Zeitwerk inflections and collapsed directories give wrong results (`README.md`, Limitations).
+  - If farol needs a file-to-class graph later, build it in the Ruby helper from Prism and the Zeitwerk file-naming rule, with the same limits. Only do this if `touches-existing` results show that a graph would turn many of them into `isolated` (baseline: 31 of 50 R0 PRs).
+- **Not used:** SimpleCov and undercover (CI already blocks on undercover, 2026-11-05), Reek, Flog, Flay and Debride (farol does not report code smells or complexity).
+- **Result:** the 2026-11-05 class-only decision stands. Nothing here brings back the endpoint list.
+- **Decided with:** Ethan.
+
 ## 2026-11-30 — Lint "not linted" for imported files outside the project (CHA-15694)
 
 - **Problem:** with `--cwd apps/dispatch-ai`, the farol workflow runs Biome only in `apps/dispatch-ai`. A changed line in a workspace package that the app imports (`packages/**`) is never linted. Biome's GitLab report lists only files with findings, so farol read such a file as clean and the PR comment said "0 errors on changed lines". The ticket said farol rejects package paths; a probe showed that it does not: a finding at `../../packages/...` or at an absolute path (Biome 2.3.14 writes package files linted from an app folder as absolute paths) counts. A root-relative path (`packages/...`, Biome run from the repository root) was read as `apps/a/packages/...` and quietly became context: the wrong-folder check looked only at changed files inside the project.
