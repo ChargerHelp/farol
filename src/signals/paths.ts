@@ -38,8 +38,8 @@ export interface ReportHead {
 /**
  * The first report path written from another folder than the project directory: read from the project directory it
  * names no head file, but read as written it names a changed file of the project, or a changed file outside it
- * that the project imports (from the repository root, a parent or a child folder). Checking the head files keeps a project folder named like the project (`app/app/page.tsx`
- * written as `app/page.tsx`) valid.
+ * that the project imports (from the repository root, a parent or a child folder). Checking the head files keeps a
+ * project folder named like the project (`app/app/page.tsx` written as `app/page.tsx`) valid.
  */
 export function firstPathFromOtherFolder(paths: readonly string[], repoRoot: string, projectPrefix: string, head: ReportHead, canonical?: (path: string) => string): string | undefined {
   const inScope = (path: string): boolean => isInProject(projectPrefix, path) || head.importedOutside(path)
