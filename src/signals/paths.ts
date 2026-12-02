@@ -4,7 +4,7 @@ const CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '
 
 /** Code files (not declarations): the only files coverage and suppressions apply to (Go files have their own readers). */
 export function isCodeFile(path: string): boolean {
-  return CODE_EXTENSIONS.has(posix.extname(path)) && !path.endsWith('.d.ts')
+  return CODE_EXTENSIONS.has(posix.extname(path)) && !/\.d\.[cm]?ts$/.test(path)
 }
 
 /**

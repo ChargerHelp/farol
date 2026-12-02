@@ -239023,7 +239023,7 @@ import { isAbsolute as isAbsolute3 } from "path";
 import { isAbsolute as isAbsolute2, posix as posix7 } from "path";
 var CODE_EXTENSIONS = /* @__PURE__ */ new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".go", ".py"]);
 function isCodeFile(path3) {
-  return CODE_EXTENSIONS.has(posix7.extname(path3)) && !path3.endsWith(".d.ts");
+  return CODE_EXTENSIONS.has(posix7.extname(path3)) && !/\.d\.[cm]?ts$/.test(path3);
 }
 function reportPathToRepo(raw, repoRoot2, projectPrefix, canonical2 = (x) => x) {
   const p = canonical2(raw).replaceAll("\\", "/");
@@ -239625,7 +239625,7 @@ function parseEslintReport(text, repoRoot2, projectPrefix, canonical2) {
   const named = [];
   for (const entry of parsed.data) {
     const path3 = reportPathToRepo(entry.filePath, repoRoot2, projectPrefix, canonical2) ?? entry.filePath.replaceAll("\\", "/");
-    const ignored = entry.messages.length > 0 && entry.messages.every((m) => m.ruleId == null && m.fatal !== true && m.line === void 0);
+    const ignored = entry.messages.length > 0 && entry.messages.every((m) => m.severity === 1 && m.ruleId == null && m.fatal !== true && m.line === void 0);
     if (ignored) continue;
     named.push(path3);
     for (const m of entry.messages) {

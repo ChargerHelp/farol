@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ChangedFile } from '../../src/git/types.js'
 import { coverageSignal, parseCoverageReport, ReportError } from '../../src/signals/coverage.js'
 import { lintSignal, notLintedFiles, parseEslintReport } from '../../src/signals/lint.js'
-import { reportPathToRepo, toRanges } from '../../src/signals/paths.js'
+import { isCodeFile, reportPathToRepo, toRanges } from '../../src/signals/paths.js'
 import { testsModifiedSignal } from '../../src/signals/tests-modified.js'
 
 const changed = (path: string, lines: number[], status: ChangedFile['status'] = 'modified'): ChangedFile => ({
@@ -91,6 +91,20 @@ describe('not linted', () => {
     const { messages, named } = parseEslintReport(JSON.stringify([ignored, clean]), '/repo', 'apps/web')
     expect(notLintedFiles([changed('packages/a/y.ts', [1]), changed('packages/b/x.ts', [1])], imported, named)).toEqual(['packages/a/y.ts'])
     expect(messages).toEqual([])
+  })
+
+  it('keeps a lineless error without a rule: only an ESLint warning can be an ignore notice', () => {
+    const entry = { filePath: '/repo/packages/a/y.ts', messages: [{ ruleId: null, fatal: false, severity: 2, message: 'Processor failed.' }] }
+    const { messages, named } = parseEslintReport(JSON.stringify([entry]), '/repo', 'apps/web')
+    expect(named).toEqual(['packages/a/y.ts'])
+    expect(messages).toEqual([{ path: 'packages/a/y.ts', line: undefined, rule: '(fatal)', severity: 'error', message: 'Processor failed.' }])
+  })
+})
+
+describe('isCodeFile', () => {
+  it('rejects every TypeScript declaration extension and keeps the matching code extensions', () => {
+    expect(['a.d.ts', 'a.d.mts', 'a.d.cts'].map(isCodeFile)).toEqual([false, false, false])
+    expect(['a.ts', 'a.mts', 'a.cts'].map(isCodeFile)).toEqual([true, true, true])
   })
 })
 

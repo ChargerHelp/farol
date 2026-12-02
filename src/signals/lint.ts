@@ -39,7 +39,7 @@ export function parseEslintReport(text: string, repoRoot: string, projectPrefix:
   const named: string[] = []
   for (const entry of parsed.data) {
     const path = reportPathToRepo(entry.filePath, repoRoot, projectPrefix, canonical) ?? entry.filePath.replaceAll('\\', '/')
-    const ignored = entry.messages.length > 0 && entry.messages.every((m) => m.ruleId == null && m.fatal !== true && m.line === undefined)
+    const ignored = entry.messages.length > 0 && entry.messages.every((m) => m.severity === 1 && m.ruleId == null && m.fatal !== true && m.line === undefined)
     if (ignored) continue
     named.push(path)
     for (const m of entry.messages) {
