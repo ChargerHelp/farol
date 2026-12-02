@@ -44,6 +44,8 @@ export const TEXT = {
   lintLabel: 'Lint on changed lines',
   lintValue: (errors: number, warnings: number) => `${plural(errors, 'error', 'errors')}, ${plural(warnings, 'warning', 'warnings')}`,
   lintOther: (errors: number, warnings: number) => `outside the changed lines: ${plural(errors, 'error', 'errors')}, ${plural(warnings, 'warning', 'warnings')}`,
+  lintNotLinted: (n: number) => `not linted: ${plural(n, 'file', 'files')} outside the project`,
+  lintNotLintedFile: 'not linted',
   severity: { error: 'error', warning: 'warning' } as const,
 
   suppressionsLabel: 'Added suppressions',
@@ -175,6 +177,7 @@ export const HTML_TEXT = {
   lintTitle: 'Lint on changed lines',
   lintCols: ['Location', 'Severity', 'Rule', 'Message'],
   lintSummary: (e: number, w: number, oe: number, ow: number) => `${e} error(s) and ${w} warning(s) on changed lines; ${oe} error(s) and ${ow} warning(s) elsewhere in the files.`,
+  lintNotLinted: (n: number) => `${n} changed file(s) outside the project were not linted: the lint report does not name them.`,
   omitted: (n: number) => `and ${n} more finding(s) not listed in the JSON`,
   suppressionsTitle: 'Added suppressions',
   suppressionsCols: ['Location', 'Kind', 'Line'],

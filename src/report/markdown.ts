@@ -150,8 +150,11 @@ function signalsSection(o: Output, limit: number, l: Linker): string[] {
   const lintStatus = statusText(lint)
   if (lintStatus !== undefined || lint.changedLines === null) lines.push(`- **${TEXT.lintLabel}:** ${lintStatus ?? TEXT.notVerified}`)
   else {
-    const other = lint.otherLines && lint.otherLines.errors + lint.otherLines.warnings > 0 ? ` (${TEXT.lintOther(lint.otherLines.errors, lint.otherLines.warnings)})` : ''
-    lines.push(`- **${TEXT.lintLabel}:** ${TEXT.lintValue(lint.changedLines.errors, lint.changedLines.warnings)}${other}`)
+    const notes: string[] = []
+    if (lint.otherLines && lint.otherLines.errors + lint.otherLines.warnings > 0) notes.push(TEXT.lintOther(lint.otherLines.errors, lint.otherLines.warnings))
+    if (lint.notLinted.length > 0) notes.push(TEXT.lintNotLinted(lint.notLinted.length))
+    lines.push(`- **${TEXT.lintLabel}:** ${TEXT.lintValue(lint.changedLines.errors, lint.changedLines.warnings)}${notes.length > 0 ? ` (${notes.join('; ')})` : ''}`)
+    lines.push(...limited(lint.notLinted, limit, (p) => `${fileMd(l, p)} (${TEXT.lintNotLintedFile})`, '  '))
     const shown = lint.findings.slice(0, limit)
     for (const f of shown) lines.push(`  - ${locationMd(l, f.path, f.line)} ${TEXT.severity[f.severity]} ${code(f.rule)}: ${esc(f.message, 160)}`)
     const hidden = lint.findings.length - shown.length + lint.omittedFindings

@@ -140,7 +140,8 @@ function lintSection(o: Output, h: Html): string {
   const l = o.signals.lint
   const status = signalStatus(l)
   if (status || !l.changedLines || !l.otherLines) return `<div id="lint"><h3>${T.lintTitle}</h3>${status ?? ''}</div>`
-  const summary = `<p class="small">${esc(T.lintSummary(l.changedLines.errors, l.changedLines.warnings, l.otherLines.errors, l.otherLines.warnings))}</p>`
+  const notLinted = l.notLinted.length > 0 ? ` ${T.lintNotLinted(l.notLinted.length)}` : ''
+  const summary = `<p class="small">${esc(`${T.lintSummary(l.changedLines.errors, l.changedLines.warnings, l.otherLines.errors, l.otherLines.warnings)}${notLinted}`)}</p>`
   const table = h.table(T.lintCols, l.findings, (f) => `<tr><td>${h.loc(f.path, f.line)}</td><td><span class="tag ${f.severity === 'error' ? 'no' : ''}">${esc(f.severity)}</span></td><td><code>${esc(f.rule)}</code></td><td>${esc(f.message)}</td></tr>`)
   const omitted = l.omittedFindings > 0 ? `<p class="muted small">${T.omitted(l.omittedFindings)}</p>` : ''
   return `<div id="lint"><h3>${T.lintTitle}</h3>${summary}${table}${omitted}</div>`

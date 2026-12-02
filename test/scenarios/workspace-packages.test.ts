@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, symlinkSync } from 'node:fs'
+import { cpSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { FIXED_DATE, normalizeOutput } from '../helpers/analyze.js'
@@ -6,6 +6,7 @@ import { BASE_APP_DIR, createRepo, type TestRepo } from '../helpers/repo.js'
 import { loadContext } from '../../src/cli/context.js'
 import { runAnalyze } from '../../src/cli/analyze.js'
 import { OutputSchema, type Output } from '../../src/output/schema.js'
+import { renderReport } from '../../src/report/markdown.js'
 
 const cleanups: (() => void)[] = []
 afterAll(() => {
@@ -204,5 +205,116 @@ describe('workspace packages that export only their build output', () => {
     const o = await analyzeApp(workspace(changeThing, { compilerOptions: { preserveSymlinks: true } }))
     expect(o.classification).toBe('unknown')
     expect(unresolved(o)).toEqual([PACKAGE_UNRESOLVED])
+  }, 60_000)
+})
+
+/** A Biome GitLab Code Quality finding (`biome lint --reporter=gitlab`): an error at `line` of `path`, as written. */
+const biomeError = (path: string, line: number): Record<string, unknown> => ({ check_name: 'lint/suspicious/noDebugger', description: 'This is an unexpected use of the debugger statement.', fingerprint: `${path}:${line}`, severity: 'critical', location: { path, lines: { begin: line } } })
+
+/** Analyzes `apps/a` with `report` (JSON) as the lint report, written outside the repository's tracked files. */
+async function analyzeWithLint(repo: TestRepo, report: unknown): Promise<Output> {
+  const file = join(repo.dir, '.git', 'lint-report.json')
+  writeFileSync(file, JSON.stringify(report))
+  const ctx = await loadContext({ config: 'farol.config.json', cwd: `${repo.dir}/apps/a`, verbose: false })
+  const { output } = await runAnalyze(ctx, { base: 'main', head: 'feature', eslint: file }, { now: () => FIXED_DATE, clock: () => 0, env: {} })
+  OutputSchema.parse(output)
+  return output
+}
+
+const roleOf = (o: Output, path: string): string | undefined => o.files.find((f) => f.path === path)?.role
+const THING = 'packages/lib/src/thing.ts'
+/** Head content of `thing.ts`: line 1 unchanged, line 2 added. */
+const changeThingTwoLines = (r: TestRepo): void => { r.write(THING, "export const thing = 'thing'\nexport const more = 'more'\n") }
+
+describe('lint on changed lines of workspace packages', () => {
+  it('lists a changed package file the lint report does not name as not linted, also in the PR comment', async () => {
+    const o = await analyzeWithLint(workspace(changeThing), [])
+    expect(roleOf(o, THING)).toBe('source')
+    expect(o.signals.lint.status).toBe('ok')
+    expect(o.signals.lint.notLinted).toEqual([THING])
+    expect(renderReport(o)).toContain(`- **Lint on changed lines:** 0 errors, 0 warnings (not linted: 1 file outside the project)\n  - \`${THING}\` (not linted)\n`)
+  }, 60_000)
+
+  it('counts a finding Biome wrote at the absolute path of the package file, and the file as linted', async () => {
+    const repo = workspace(changeThingTwoLines)
+    const abs = realpathSync(join(repo.dir, THING))
+    const o = await analyzeWithLint(repo, [biomeError(abs, 2), biomeError(abs, 1)])
+    expect(roleOf(o, THING)).toBe('source')
+    expect(o.signals.lint.status).toBe('ok')
+    expect(o.signals.lint.changedLines).toEqual({ errors: 1, warnings: 0 })
+    expect(o.signals.lint.otherLines).toEqual({ errors: 1, warnings: 0 })
+    expect(o.signals.lint.notLinted).toEqual([])
+  }, 60_000)
+
+  it('a Biome report written from the repository root is an error, not context', async () => {
+    const o = await analyzeWithLint(workspace(changeThing), [biomeError(THING, 1)])
+    expect(roleOf(o, THING)).toBe('source')
+    expect(o.signals.lint.status).toBe('error')
+    expect(o.signals.lint.message).toBe(`the Biome report path ${THING} is not relative to the project directory: run biome in apps/a`)
+  }, 60_000)
+
+  it('lists only imported code files: not manifests, lockfiles or packages the project does not import', async () => {
+    const setup = (r: TestRepo): void => {
+      r.write('pnpm-lock.yaml', "lockfileVersion: '9.0'\n")
+      r.write('packages/other/package.json', JSON.stringify({ name: 'other', version: '1.0.0' }))
+      r.write('packages/other/src/x.ts', 'export const x = 1\n')
+    }
+    const change = (r: TestRepo): void => {
+      changeThing(r)
+      r.write('packages/lib/package.json', JSON.stringify({ ...DIST_ONLY, version: '1.0.1' }, null, 2))
+      r.write('pnpm-lock.yaml', "lockfileVersion: '9.0'\n# changed\n")
+      r.write('packages/other/src/x.ts', 'export const x = 2\n')
+    }
+    const o = await analyzeWithLint(workspace(change, { setup }), [])
+    expect(roleOf(o, THING)).toBe('source')
+    expect(roleOf(o, 'packages/other/src/x.ts')).toBe('excluded')
+    expect(o.signals.lint.notLinted).toEqual([THING])
+  }, 60_000)
+
+  it('lists every changed package file with added lines, sorted, and skips one with only removed lines', async () => {
+    const setup = (r: TestRepo): void => { r.write('packages/lib/src/node.ts', "export const node = 'node'\nexport const spare = 'spare'\n") }
+    const change = (r: TestRepo): void => {
+      changeThing(r)
+      r.write('packages/lib/src/index.ts', "// the package entry\nexport { thing } from './thing.js'\n")
+      r.write('packages/lib/src/node.ts', "export const node = 'node'\n")
+    }
+    const o = await analyzeWithLint(workspace(change, { setup }), [])
+    for (const path of ['packages/lib/src/index.ts', 'packages/lib/src/node.ts', THING]) expect([path, roleOf(o, path)]).toEqual([path, 'source'])
+    expect(o.signals.lint.notLinted).toEqual(['packages/lib/src/index.ts', THING])
+    expect(renderReport(o)).toContain('(not linted: 2 files outside the project)')
+  }, 60_000)
+
+  it('lists an imported package file that roles.global names', async () => {
+    const setup = (r: TestRepo): void => {
+      const config = JSON.parse(r.read('apps/a/farol.config.json')) as { roles: { global: string[] } }
+      config.roles.global.push(`../../${THING}`)
+      r.write('apps/a/farol.config.json', JSON.stringify(config, null, 2))
+    }
+    const o = await analyzeWithLint(workspace(changeThing, { setup }), [])
+    expect(roleOf(o, THING)).toBe('global')
+    expect(o.signals.lint.notLinted).toEqual([THING])
+  }, 60_000)
+
+  it('an ESLint result for a file ESLint ignored does not count the file as linted', async () => {
+    const repo = workspace(changeThing)
+    const ignored = { filePath: realpathSync(join(repo.dir, THING)), messages: [{ ruleId: null, fatal: false, severity: 1, message: 'File ignored because outside of base path.' }], errorCount: 0, warningCount: 1 }
+    const o = await analyzeWithLint(repo, [ignored])
+    expect(roleOf(o, THING)).toBe('source')
+    expect(o.signals.lint.notLinted).toEqual([THING])
+    expect(o.signals.lint.otherLines).toEqual({ errors: 0, warnings: 0 })
+  }, 60_000)
+
+  it('an ESLint report that lists the package file without messages counts it as linted', async () => {
+    const repo = workspace(changeThing)
+    const o = await analyzeWithLint(repo, [{ filePath: realpathSync(join(repo.dir, THING)), messages: [] }])
+    expect(roleOf(o, THING)).toBe('source')
+    expect(o.signals.lint.status).toBe('ok')
+    expect(o.signals.lint.notLinted).toEqual([])
+  }, 60_000)
+
+  it('a change inside the project only lists nothing and keeps the comment line', async () => {
+    const o = await analyzeWithLint(workspace(changeAboutPage), [])
+    expect(o.signals.lint.notLinted).toEqual([])
+    expect(renderReport(o)).toContain('- **Lint on changed lines:** 0 errors, 0 warnings\n')
   }, 60_000)
 })

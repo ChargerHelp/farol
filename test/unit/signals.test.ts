@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ChangedFile } from '../../src/git/types.js'
 import { coverageSignal, parseCoverageReport, ReportError } from '../../src/signals/coverage.js'
-import { lintSignal, parseEslintReport } from '../../src/signals/lint.js'
-import { reportPathToRepo, toRanges } from '../../src/signals/paths.js'
+import { lintSignal, notLintedFiles, parseEslintReport } from '../../src/signals/lint.js'
+import { importedOutsideFiles, isCodeFile, reportPathToRepo, toRanges } from '../../src/signals/paths.js'
 import { testsModifiedSignal } from '../../src/signals/tests-modified.js'
 
 const changed = (path: string, lines: number[], status: ChangedFile['status'] = 'modified'): ChangedFile => ({
@@ -63,7 +63,7 @@ describe('lint', () => {
   it('caps findings at 50 and counts the rest', () => {
     const messages = Array.from({ length: 60 }, (_, i) => ({ ruleId: 'r', severity: i % 2 === 0 ? 2 : 1, message: 'm', line: i + 1 }))
     const parsed = parseEslintReport(JSON.stringify([{ filePath: '/repo/src/a.ts', messages }]), '/repo', '')
-    const s = lintSignal(parsed, [changed('src/a.ts', Array.from({ length: 60 }, (_, i) => i + 1))])
+    const s = lintSignal(parsed.messages, [changed('src/a.ts', Array.from({ length: 60 }, (_, i) => i + 1))], [])
     expect(s.changedLines).toEqual({ errors: 30, warnings: 30 })
     expect(s.findings).toHaveLength(50)
     expect(s.omittedFindings).toBe(10)
@@ -73,7 +73,53 @@ describe('lint', () => {
 
   it('names fatal parse errors', () => {
     const parsed = parseEslintReport(JSON.stringify([{ filePath: '/repo/a.ts', messages: [{ ruleId: null, fatal: true, severity: 2, message: 'Parsing error', line: 1 }] }]), '/repo', '')
-    expect(parsed[0]?.rule).toBe('(fatal)')
+    expect(parsed.messages[0]?.rule).toBe('(fatal)')
+  })
+})
+
+describe('not linted', () => {
+  const imported = (path: string): boolean => path.startsWith('packages/')
+
+  it('lists imported outside files with added lines that the report does not name, sorted', () => {
+    const files = [changed('packages/b/x.ts', [1]), changed('packages/a/y.ts', [2]), changed('packages/c/named.ts', [1]), changed('packages/d/removed.ts', []), changed('src/own.ts', [1])]
+    expect(notLintedFiles(files, imported, ['packages/c/named.ts'])).toEqual(['packages/a/y.ts', 'packages/b/x.ts'])
+  })
+
+  it('does not count a file ESLint ignored as linted, but counts a clean file it linted', () => {
+    const ignored = { filePath: '/repo/packages/a/y.ts', messages: [{ ruleId: null, fatal: false, severity: 1, message: 'File ignored because outside of base path.' }] }
+    const clean = { filePath: '/repo/packages/b/x.ts', messages: [] }
+    const { messages, named } = parseEslintReport(JSON.stringify([ignored, clean]), '/repo', 'apps/web')
+    expect(notLintedFiles([changed('packages/a/y.ts', [1]), changed('packages/b/x.ts', [1])], imported, named)).toEqual(['packages/a/y.ts'])
+    expect(messages).toEqual([])
+  })
+
+  it('keeps the ignore notice of a project file as a warning: only files outside the project count as not linted', () => {
+    const ignored = { filePath: '/repo/apps/web/src/x.ts', messages: [{ ruleId: null, fatal: false, severity: 1, message: 'File ignored because of a matching ignore pattern.' }] }
+    const { messages } = parseEslintReport(JSON.stringify([ignored]), '/repo', 'apps/web')
+    expect(messages).toEqual([{ path: 'apps/web/src/x.ts', line: undefined, rule: '(fatal)', severity: 'warning', message: 'File ignored because of a matching ignore pattern.' }])
+  })
+
+  it('keeps a lineless error without a rule: only an ESLint warning can be an ignore notice', () => {
+    const entry = { filePath: '/repo/packages/a/y.ts', messages: [{ ruleId: null, fatal: false, severity: 2, message: 'Processor failed.' }] }
+    const { messages, named } = parseEslintReport(JSON.stringify([entry]), '/repo', 'apps/web')
+    expect(named).toEqual(['packages/a/y.ts'])
+    expect(messages).toEqual([{ path: 'packages/a/y.ts', line: undefined, rule: '(fatal)', severity: 'error', message: 'Processor failed.' }])
+  })
+})
+
+describe('importedOutsideFiles', () => {
+  it('keeps changed code files outside the project that are in the import graph', () => {
+    const files = ['apps/web/src/a.ts', 'packages/lib/src/b.ts', 'packages/lib/package.json', 'packages/lib/src/c.d.mts', 'packages/other/src/d.ts'].map((p) => changed(p, [1]))
+    const graph = new Set(['apps/web/src/a.ts', 'packages/lib/src/b.ts', 'packages/lib/package.json', 'packages/lib/src/c.d.mts'])
+    expect([...importedOutsideFiles(files, 'apps/web', graph)]).toEqual(['packages/lib/src/b.ts'])
+    expect([...importedOutsideFiles(files, '', graph)]).toEqual([])
+  })
+})
+
+describe('isCodeFile', () => {
+  it('rejects every TypeScript declaration extension and keeps the matching code extensions', () => {
+    expect(['a.d.ts', 'a.d.mts', 'a.d.cts'].map(isCodeFile)).toEqual([false, false, false])
+    expect(['a.ts', 'a.mts', 'a.cts'].map(isCodeFile)).toEqual([true, true, true])
   })
 })
 
@@ -111,13 +157,13 @@ describe('reports written in another checkout', () => {
   })
 
   it('accepts a report when at least one path is in the repository', () => {
-    expect(parseEslintReport(eslint('/elsewhere/x.ts', '/repo/apps/web/a.ts'), '/repo', 'apps/web').map((m) => m.path)).toEqual(['/elsewhere/x.ts', 'apps/web/a.ts'])
-    expect(parseEslintReport('[]', '/repo', '')).toEqual([])
+    expect(parseEslintReport(eslint('/elsewhere/x.ts', '/repo/apps/web/a.ts'), '/repo', 'apps/web').messages.map((m) => m.path)).toEqual(['/elsewhere/x.ts', 'apps/web/a.ts'])
+    expect(parseEslintReport('[]', '/repo', '')).toEqual({ messages: [], named: [] })
   })
 
   it('reads an outside path that resolves into the repository (a symlink) as a repository path', () => {
     const canonical = (p: string): string => p.replace('/link/', '/repo/')
-    expect(parseEslintReport(eslint('/link/a.ts'), '/repo', '', canonical).map((m) => m.path)).toEqual(['a.ts'])
+    expect(parseEslintReport(eslint('/link/a.ts'), '/repo', '', canonical).messages.map((m) => m.path)).toEqual(['a.ts'])
   })
 
   it('rejects an Istanbul report whose entry paths are from another checkout', () => {

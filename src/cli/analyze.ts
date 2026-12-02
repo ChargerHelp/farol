@@ -30,6 +30,7 @@ import { baseDecls, tsDeclGraph } from '../project/decls.js'
 import { declImpacts } from '../decls/impact.js'
 import { createGeneratedMatcher, createGeneratorInputOf, type AnalysisRole } from '../classify/roles.js'
 import { KEY_SEPARATOR } from '../routes/paths.js'
+import { importedOutsideFiles } from '../signals/paths.js'
 
 export interface AnalyzeOptions {
   base: string
@@ -222,6 +223,7 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
     let readHead: (path: string) => string | undefined
     let headExists: (path: string) => boolean
     let lang: SignalInputs['lang']
+    let graphNodes: ReadonlySet<string>
     let headRoutes: RouteTable
     let contracts: Output['contracts']
     if (ctx.config.language !== 'typescript') {
@@ -232,6 +234,7 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
       Object.assign(timings, wsTimings)
       t = deps.clock()
       roleOf = createAnalysisRoleOf(ctx, langWs.graph.nodes)
+      graphNodes = new Set(langWs.graph.nodes)
       const { manifests, otherManifests } = await projectAndOtherManifests(ctx, signalFiles, roleOf, mb, meta.head.sha)
       const headContents = await readFiles(ctx.repoRoot, meta.head.sha, files.filter((f) => f.status !== 'deleted').map((f) => f.path))
       const headFiles = new Set(await listFiles(ctx.repoRoot, meta.head.sha))
@@ -249,6 +252,7 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
       Object.assign(timings, wsTimings)
       t = deps.clock()
       roleOf = createAnalysisRoleOf(ctx, ws.graph.nodes, ws.backend)
+      graphNodes = new Set(ws.graph.nodes)
       readHead = (path) => ws.fs.readFile(posix.join(toPosix(ctx.repoRoot), path))
       headExists = (path) => ws.fs.fileExists(posix.join(toPosix(ctx.repoRoot), path))
       const compared = comparedFiles(files, roleOf)
@@ -288,6 +292,7 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
     // Added files that only declare things weigh almost nothing in the merge score.
     for (const f of result.files) if (f.status === 'added' && (f.role === 'source' || f.role === 'barrel') && isScriptFile(f.path) && isDeclarationsOnlyModule(f.path, readHead(f.path) ?? 'x(')) f.declarationsOnly = true
     lap('classify')
+    const importedOutside = importedOutsideFiles(signalFiles, ctx.projectPrefix, graphNodes)
     const signalInputs: SignalInputs = {
       files: signalFiles,
       roleOf,
@@ -296,6 +301,7 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
       eslint: reportPath(ctx, options.eslint, ctx.config.signals.eslint),
       readHead,
       headExists,
+      importedOutside: (path) => importedOutside.has(path),
       ...(lang ? { lang } : {}),
       coverageIgnored: createIgnoreOf(ctx, options.coverageIgnore ?? [], ctx.config.signals.coverageIgnore),
       audit: reportPath(ctx, options.audit, ctx.config.signals.audit),

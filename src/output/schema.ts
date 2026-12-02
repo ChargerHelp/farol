@@ -58,6 +58,12 @@ export const LintSignalSchema = z
     otherLines: z.object({ errors: count, warnings: count }).strict().nullable(),
     findings: z.array(LintFindingSchema).max(50),
     omittedFindings: count,
+    /**
+     * Changed code files outside the project directory that the project imports, with added lines, that the lint
+     * report does not name: the linter did not read them (Biome, golangci-lint and ruff name only files with
+     * findings). Results written before this field read as none.
+     */
+    notLinted: z.array(path).default([]),
   })
   .strict()
 

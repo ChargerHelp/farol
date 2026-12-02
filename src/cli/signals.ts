@@ -10,7 +10,7 @@ import { coverageSignal, parseCoverageReport, ReportError } from '../signals/cov
 import { coverageNotProvided, lintNotProvided, vulnerabilitiesNotProvided } from '../signals/index.js'
 import { parseAuditReport, vulnerabilitiesSignal } from '../signals/audit.js'
 import { securitySignal } from '../signals/security.js'
-import { lintSignal, parseEslintReport } from '../signals/lint.js'
+import { lintSignal, notLintedFiles, parseEslintReport, type LintMessage } from '../signals/lint.js'
 import { suppressionsSignal } from '../signals/suppressions.js'
 import { testsModifiedSignal } from '../signals/tests-modified.js'
 import { parseUsageFile, usageSignal, type Usage, type UsageInput } from '../signals/usage.js'
@@ -28,6 +28,8 @@ export interface SignalInputs {
   readHead: (path: string) => string | undefined
   /** Whether a repo-relative path is a file of the head commit. */
   headExists: (path: string) => boolean
+  /** Whether a changed file is code outside the project directory that the project imports (lint cannot vouch for it). */
+  importedOutside: (path: string) => boolean
   /** Whether a changed file is left out of coverage only. */
   coverageIgnored: (path: string) => boolean
   /** Absolute path of the npm/pnpm audit report, if any was given. */
@@ -114,18 +116,21 @@ export function computeSignals(ctx: Context, inputs: SignalInputs): Signals {
   else {
     try {
       // Biome first: a GitLab report also has "location", so a "filename" text anywhere in it would match ruff.
-      const head = { changed: inputs.files.map((f) => f.path), exists: inputs.headExists }
-      if (isBiomeReport(es.text)) {
-        lint = lintSignal(parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical), inputs.files)
-      } else if (isGolangciReport(es.text)) {
+      const head = { changed: inputs.files.map((f) => f.path), exists: inputs.headExists, importedOutside: inputs.importedOutside }
+      // Biome, golangci-lint and ruff list only files with findings; ESLint lists every file it linted.
+      let messages: LintMessage[]
+      let named: string[] | undefined
+      if (isBiomeReport(es.text)) messages = parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical)
+      else if (isGolangciReport(es.text)) {
         const parsed = parseGolangciReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical)
         sast = parsed.sast
-        lint = lintSignal(parsed.messages, inputs.files)
+        messages = parsed.messages
       } else if (isRuffReport(es.text)) {
         const parsed = parseRuffReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical)
         sast = parsed.sast
-        lint = lintSignal(parsed.messages, inputs.files)
-      } else lint = lintSignal(parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical), inputs.files)
+        messages = parsed.messages
+      } else ({ messages, named } = parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical))
+      lint = lintSignal(messages, inputs.files, notLintedFiles(inputs.files, inputs.importedOutside, named ?? messages.map((m) => m.path)))
     } catch (error) {
       lint = { ...lintNotProvided(asError(error)), status: 'error' }
     }
