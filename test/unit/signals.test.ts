@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ChangedFile } from '../../src/git/types.js'
 import { coverageSignal, parseCoverageReport, ReportError } from '../../src/signals/coverage.js'
 import { lintSignal, notLintedFiles, parseEslintReport } from '../../src/signals/lint.js'
-import { isCodeFile, reportPathToRepo, toRanges } from '../../src/signals/paths.js'
+import { importedOutsideFiles, isCodeFile, reportPathToRepo, toRanges } from '../../src/signals/paths.js'
 import { testsModifiedSignal } from '../../src/signals/tests-modified.js'
 
 const changed = (path: string, lines: number[], status: ChangedFile['status'] = 'modified'): ChangedFile => ({
@@ -93,11 +93,26 @@ describe('not linted', () => {
     expect(messages).toEqual([])
   })
 
+  it('keeps the ignore notice of a project file as a warning: only files outside the project count as not linted', () => {
+    const ignored = { filePath: '/repo/apps/web/src/x.ts', messages: [{ ruleId: null, fatal: false, severity: 1, message: 'File ignored because of a matching ignore pattern.' }] }
+    const { messages } = parseEslintReport(JSON.stringify([ignored]), '/repo', 'apps/web')
+    expect(messages).toEqual([{ path: 'apps/web/src/x.ts', line: undefined, rule: '(fatal)', severity: 'warning', message: 'File ignored because of a matching ignore pattern.' }])
+  })
+
   it('keeps a lineless error without a rule: only an ESLint warning can be an ignore notice', () => {
     const entry = { filePath: '/repo/packages/a/y.ts', messages: [{ ruleId: null, fatal: false, severity: 2, message: 'Processor failed.' }] }
     const { messages, named } = parseEslintReport(JSON.stringify([entry]), '/repo', 'apps/web')
     expect(named).toEqual(['packages/a/y.ts'])
     expect(messages).toEqual([{ path: 'packages/a/y.ts', line: undefined, rule: '(fatal)', severity: 'error', message: 'Processor failed.' }])
+  })
+})
+
+describe('importedOutsideFiles', () => {
+  it('keeps changed code files outside the project that are in the import graph', () => {
+    const files = ['apps/web/src/a.ts', 'packages/lib/src/b.ts', 'packages/lib/package.json', 'packages/lib/src/c.d.mts', 'packages/other/src/d.ts'].map((p) => changed(p, [1]))
+    const graph = new Set(['apps/web/src/a.ts', 'packages/lib/src/b.ts', 'packages/lib/package.json', 'packages/lib/src/c.d.mts'])
+    expect([...importedOutsideFiles(files, 'apps/web', graph)]).toEqual(['packages/lib/src/b.ts'])
+    expect([...importedOutsideFiles(files, '', graph)]).toEqual([])
   })
 })
 

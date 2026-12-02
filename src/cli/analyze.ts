@@ -30,7 +30,7 @@ import { baseDecls, tsDeclGraph } from '../project/decls.js'
 import { declImpacts } from '../decls/impact.js'
 import { createGeneratedMatcher, createGeneratorInputOf, type AnalysisRole } from '../classify/roles.js'
 import { KEY_SEPARATOR } from '../routes/paths.js'
-import { isCodeFile, isInProject } from '../signals/paths.js'
+import { importedOutsideFiles } from '../signals/paths.js'
 
 export interface AnalyzeOptions {
   base: string
@@ -292,8 +292,7 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
     // Added files that only declare things weigh almost nothing in the merge score.
     for (const f of result.files) if (f.status === 'added' && (f.role === 'source' || f.role === 'barrel') && isScriptFile(f.path) && isDeclarationsOnlyModule(f.path, readHead(f.path) ?? 'x(')) f.declarationsOnly = true
     lap('classify')
-    // Code outside the project directory that the project imports: a file of its import graph, whatever its role.
-    const importedOutside = new Set(signalFiles.filter((f) => !isInProject(ctx.projectPrefix, f.path) && isCodeFile(f.path) && graphNodes.has(f.path)).map((f) => f.path))
+    const importedOutside = importedOutsideFiles(signalFiles, ctx.projectPrefix, graphNodes)
     const signalInputs: SignalInputs = {
       files: signalFiles,
       roleOf,

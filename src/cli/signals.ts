@@ -118,20 +118,19 @@ export function computeSignals(ctx: Context, inputs: SignalInputs): Signals {
       // Biome first: a GitLab report also has "location", so a "filename" text anywhere in it would match ruff.
       const head = { changed: inputs.files.map((f) => f.path), exists: inputs.headExists, importedOutside: inputs.importedOutside }
       // Biome, golangci-lint and ruff list only files with findings; ESLint lists every file it linted.
-      let report: { messages: LintMessage[]; named: string[] }
-      if (isBiomeReport(es.text)) {
-        const messages = parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical)
-        report = { messages, named: messages.map((m) => m.path) }
-      } else if (isGolangciReport(es.text)) {
+      let messages: LintMessage[]
+      let named: string[] | undefined
+      if (isBiomeReport(es.text)) messages = parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical)
+      else if (isGolangciReport(es.text)) {
         const parsed = parseGolangciReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical)
         sast = parsed.sast
-        report = { messages: parsed.messages, named: parsed.messages.map((m) => m.path) }
+        messages = parsed.messages
       } else if (isRuffReport(es.text)) {
         const parsed = parseRuffReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical)
         sast = parsed.sast
-        report = { messages: parsed.messages, named: parsed.messages.map((m) => m.path) }
-      } else report = parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical)
-      lint = lintSignal(report.messages, inputs.files, notLintedFiles(inputs.files, inputs.importedOutside, report.named))
+        messages = parsed.messages
+      } else ({ messages, named } = parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical))
+      lint = lintSignal(messages, inputs.files, notLintedFiles(inputs.files, inputs.importedOutside, named ?? messages.map((m) => m.path)))
     } catch (error) {
       lint = { ...lintNotProvided(asError(error)), status: 'error' }
     }

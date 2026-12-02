@@ -239037,6 +239037,9 @@ function reportPathToRepo(raw, repoRoot2, projectPrefix, canonical2 = (x) => x) 
 function isInProject(prefix, path3) {
   return prefix === "" || path3.startsWith(`${prefix}/`);
 }
+function importedOutsideFiles(files, projectPrefix, graphNodes) {
+  return new Set(files.filter((f) => !isInProject(projectPrefix, f.path) && isCodeFile(f.path) && graphNodes.has(f.path)).map((f) => f.path));
+}
 function firstPathFromOtherFolder(paths, repoRoot2, projectPrefix, head, canonical2) {
   const inScope = (path3) => isInProject(projectPrefix, path3) || head.importedOutside(path3);
   return paths.find((raw) => {
@@ -239616,6 +239619,9 @@ var EslintReport = external_exports.array(
     messages: external_exports.array(external_exports.object({ ruleId: external_exports.string().nullable().optional(), fatal: external_exports.boolean().optional(), severity: external_exports.number(), message: external_exports.string(), line: external_exports.number().int().optional() }).loose())
   }).loose()
 );
+function isIgnoreNotice(m) {
+  return m.severity === 1 && m.ruleId == null && m.fatal !== true && m.line === void 0;
+}
 function parseEslintReport(text, repoRoot2, projectPrefix, canonical2) {
   const raw = parseJson2(text, "ESLint");
   const parsed = EslintReport.safeParse(raw);
@@ -239625,8 +239631,7 @@ function parseEslintReport(text, repoRoot2, projectPrefix, canonical2) {
   const named = [];
   for (const entry of parsed.data) {
     const path3 = reportPathToRepo(entry.filePath, repoRoot2, projectPrefix, canonical2) ?? entry.filePath.replaceAll("\\", "/");
-    const ignored = entry.messages.length > 0 && entry.messages.every((m) => m.severity === 1 && m.ruleId == null && m.fatal !== true && m.line === void 0);
-    if (ignored) continue;
+    if (!isInProject(projectPrefix, path3) && entry.messages.length > 0 && entry.messages.every(isIgnoreNotice)) continue;
     named.push(path3);
     for (const m of entry.messages) {
       if (m.severity !== 1 && m.severity !== 2) continue;
@@ -240079,20 +240084,19 @@ function computeSignals(ctx, inputs) {
   else {
     try {
       const head = { changed: inputs.files.map((f) => f.path), exists: inputs.headExists, importedOutside: inputs.importedOutside };
-      let report;
-      if (isBiomeReport(es.text)) {
-        const messages = parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical);
-        report = { messages, named: messages.map((m) => m.path) };
-      } else if (isGolangciReport(es.text)) {
+      let messages;
+      let named;
+      if (isBiomeReport(es.text)) messages = parseBiomeReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical);
+      else if (isGolangciReport(es.text)) {
         const parsed = parseGolangciReport(es.text, ctx.repoRoot, ctx.projectPrefix, head, canonical);
         sast = parsed.sast;
-        report = { messages: parsed.messages, named: parsed.messages.map((m) => m.path) };
+        messages = parsed.messages;
       } else if (isRuffReport(es.text)) {
         const parsed = parseRuffReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical);
         sast = parsed.sast;
-        report = { messages: parsed.messages, named: parsed.messages.map((m) => m.path) };
-      } else report = parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical);
-      lint = lintSignal(report.messages, inputs.files, notLintedFiles(inputs.files, inputs.importedOutside, report.named));
+        messages = parsed.messages;
+      } else ({ messages, named } = parseEslintReport(es.text, ctx.repoRoot, ctx.projectPrefix, canonical));
+      lint = lintSignal(messages, inputs.files, notLintedFiles(inputs.files, inputs.importedOutside, named ?? messages.map((m) => m.path)));
     } catch (error62) {
       lint = { ...lintNotProvided(asError(error62)), status: "error" };
     }
@@ -252837,7 +252841,7 @@ async function runAnalyze(ctx, options, deps) {
     }
     for (const f of result.files) if (f.status === "added" && (f.role === "source" || f.role === "barrel") && isScriptFile(f.path) && isDeclarationsOnlyModule(f.path, readHead(f.path) ?? "x(")) f.declarationsOnly = true;
     lap("classify");
-    const importedOutside = new Set(signalFiles.filter((f) => !isInProject(ctx.projectPrefix, f.path) && isCodeFile(f.path) && graphNodes.has(f.path)).map((f) => f.path));
+    const importedOutside = importedOutsideFiles(signalFiles, ctx.projectPrefix, graphNodes);
     const signalInputs = {
       files: signalFiles,
       roleOf,

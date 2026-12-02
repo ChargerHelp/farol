@@ -3,7 +3,7 @@ import type { ChangedFile } from '../git/types.js'
 import { compareStrings } from '../output/order.js'
 import type { LintFinding, LintSignal } from '../output/schema.js'
 import { assertSameCheckout, parseJson, ReportError } from './coverage.js'
-import { reportPathToRepo } from './paths.js'
+import { isInProject, reportPathToRepo } from './paths.js'
 
 const MAX_FINDINGS = 50
 
@@ -24,11 +24,18 @@ export interface LintMessage {
   message: string
 }
 
+type EslintMessage = z.infer<typeof EslintReport>[number]['messages'][number]
+
+/** ESLint's notice for a file it did not lint ("File ignored because outside of base path."): a warning with no rule, no line and no `fatal`. */
+function isIgnoreNotice(m: EslintMessage): boolean {
+  return m.severity === 1 && m.ruleId == null && m.fatal !== true && m.line === undefined
+}
+
 /**
  * Parses `eslint -f json` output; messages with severity 0 (off) are dropped. `named` holds every file the report
- * lists, also files without messages (ESLint names every file it linted), except files ESLint ignored: their only
- * message is a warning with no rule, no line and no `fatal` ("File ignored because outside of base path."). That
- * notice is not a finding, so an ignored file adds no message either.
+ * lists, also files without messages (ESLint names every file it linted), except files outside the project that
+ * ESLint ignored (only ignore notices): those are not linted, and their notice is not a finding. A project file ESLint
+ * ignored keeps its notice as a warning, so the gap stays visible (only files outside the project are listed as not linted).
  */
 export function parseEslintReport(text: string, repoRoot: string, projectPrefix: string, canonical?: (path: string) => string): { messages: LintMessage[]; named: string[] } {
   const raw = parseJson(text, 'ESLint')
@@ -39,8 +46,7 @@ export function parseEslintReport(text: string, repoRoot: string, projectPrefix:
   const named: string[] = []
   for (const entry of parsed.data) {
     const path = reportPathToRepo(entry.filePath, repoRoot, projectPrefix, canonical) ?? entry.filePath.replaceAll('\\', '/')
-    const ignored = entry.messages.length > 0 && entry.messages.every((m) => m.severity === 1 && m.ruleId == null && m.fatal !== true && m.line === undefined)
-    if (ignored) continue
+    if (!isInProject(projectPrefix, path) && entry.messages.length > 0 && entry.messages.every(isIgnoreNotice)) continue
     named.push(path)
     for (const m of entry.messages) {
       if (m.severity !== 1 && m.severity !== 2) continue

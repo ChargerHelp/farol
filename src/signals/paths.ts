@@ -1,4 +1,5 @@
 import { isAbsolute, posix } from 'node:path'
+import type { ChangedFile } from '../git/types.js'
 
 const CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.go', '.py'])
 
@@ -25,6 +26,11 @@ export function reportPathToRepo(raw: string, repoRoot: string, projectPrefix: s
 /** Whether a repo-relative path is in the project directory (`prefix`, empty for the repository root). */
 export function isInProject(prefix: string, path: string): boolean {
   return prefix === '' || path.startsWith(`${prefix}/`)
+}
+
+/** Changed code files outside the project directory that the project imports: files of its import graph, whatever their role. */
+export function importedOutsideFiles(files: readonly ChangedFile[], projectPrefix: string, graphNodes: ReadonlySet<string>): Set<string> {
+  return new Set(files.filter((f) => !isInProject(projectPrefix, f.path) && isCodeFile(f.path) && graphNodes.has(f.path)).map((f) => f.path))
 }
 
 /** The head commit as a report reader needs it: the changed files (repo-relative) and whether a path is a file. */
