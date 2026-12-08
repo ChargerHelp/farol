@@ -286,3 +286,29 @@ describe('react-router adapter: JSX form', () => {
     ])
   })
 })
+
+describe('react-router adapter: route spans', () => {
+  it('gives the lines of each route declaration, children included, in its own file', () => {
+    const t = extract([
+      "import { createBrowserRouter } from 'react-router'", // 1
+      "import { routes as extra } from './extra'", //          2
+      'export const router = createBrowserRouter([', //        3
+      '  {', //                                                4
+      "    path: '/',", //                                     5
+      "    children: [{ path: 'a' }],", //                     6
+      '  },', //                                               7
+      '  ...extra,', //                                        8
+      '])', //                                                 9
+    ].join('\n'), { 'src/extra.tsx': "export const routes = [\n  { path: '/b' },\n]\n" })
+    expect(t.spans).toEqual([
+      { key: '/', file: 'src/routes.tsx', start: 4, end: 7 },
+      { key: '/ > a', file: 'src/routes.tsx', start: 6, end: 6 },
+      { key: '/b', file: 'src/extra.tsx', start: 2, end: 2 },
+    ])
+  })
+
+  it('gives the lines of JSX routes', () => {
+    const t = extract("import { Routes, Route } from 'react-router'\nexport const App = () => (\n  <Routes>\n    <Route\n      path=\"/\"\n    />\n  </Routes>\n)\n")
+    expect(t.spans).toEqual([{ key: '/', file: 'src/routes.tsx', start: 4, end: 6 }])
+  })
+})

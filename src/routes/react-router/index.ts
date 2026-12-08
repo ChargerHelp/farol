@@ -76,7 +76,8 @@ function extract(input: RouteAdapterInput): RouteTable {
   const routes = collector.routes.sort((a, b) => compareStrings(a.key, b.key) || compareStrings(a.path, b.path))
   const dynamic = registry.dynamic.sort((a, b) => compareStrings(a.file, b.file) || a.line - b.line || compareStrings(a.detail, b.detail))
   const sources = registry.sources()
-  return { routes, dynamic, sources: sources.length > 0 ? sources : [input.file] }
+  const spans = collector.spans.sort((a, b) => compareStrings(a.key, b.key) || compareStrings(a.file, b.file) || a.start - b.start)
+  return { routes, dynamic, sources: sources.length > 0 ? sources : [input.file], spans }
 }
 
 export const reactRouterAdapter: RouteAdapter = { name: 'react-router', source: 'file', extract }

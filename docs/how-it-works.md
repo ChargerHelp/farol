@@ -78,7 +78,7 @@ and group layouts apart.
 
 **Additive rules.**
 
-- The routes file is additive when every existing route is unchanged and no line was removed.
+- The routes file is additive when every existing route is unchanged, no line was removed, and every added line of code is part of a new route, an import, or a new function or constant (a `const`/`let` of functions or literals). Blank lines and comments do not count. A new router option or a new prop on a provider around `<Routes>` is not additive.
 - A barrel is additive when it only adds `export` declarations.
 - An i18n JSON file is additive when it only adds keys.
 - A file that only declares types, in both versions, is `type-only-change`.

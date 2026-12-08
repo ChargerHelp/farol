@@ -1,7 +1,7 @@
 import ts from 'typescript'
 import { sortedUnique } from '../../output/order.js'
 import { joinRoutePath, KEY_SEPARATOR, routeSegment } from '../paths.js'
-import type { RouteEntry } from '../types.js'
+import type { RouteEntry, RouteSpan } from '../types.js'
 import { elementModules } from './elements.js'
 import { propertyName, unwrap, type Modules, type Scope } from './scope.js'
 
@@ -91,12 +91,16 @@ class DefBuilder {
 
 export class RouteCollector {
   readonly routes: RouteEntry[] = []
+  readonly spans: RouteSpan[] = []
 
-  private emit(def: RouteDef, ctx: Ctx, children: ((child: Ctx) => void) | undefined): void {
+  private emit(s: Scope, node: ts.Node, def: RouteDef, ctx: Ctx, children: ((child: Ctx) => void) | undefined): void {
     const segment = routeSegment(def)
     const path = def.path !== undefined ? joinRoutePath(ctx.path, def.path) : ctx.path === '' ? '/' : ctx.path
     const segments = [...ctx.segments, segment]
-    this.routes.push({ key: segments.join(KEY_SEPARATOR), path, index: def.index, entry: def.entry, modules: def.modules, layouts: ctx.layouts })
+    const key = segments.join(KEY_SEPARATOR)
+    this.routes.push({ key, path, index: def.index, entry: def.entry, modules: def.modules, layouts: ctx.layouts })
+    const line = (pos: number): number => s.sf.getLineAndCharacterOfPosition(pos).line + 1
+    this.spans.push({ key, file: s.file, start: line(node.getStart(s.sf)), end: line(node.getEnd()) })
     const childCtx: Ctx = { segments, path: def.path !== undefined ? path : ctx.path, layouts: def.entry === null ? ctx.layouts : [...ctx.layouts, def.entry] }
     children?.(childCtx)
   }
@@ -172,7 +176,7 @@ export class RouteCollector {
       def.set(name, value, prop)
     }
     const built = def.build()
-    if (built) this.emit(built, ctx, children ? (child: Ctx) => { this.fromExpression(s, children, child); } : undefined)
+    if (built) this.emit(s, obj, built, ctx, children ? (child: Ctx) => { this.fromExpression(s, children, child); } : undefined)
   }
 
   /** Routes from JSX children of <Routes>, a fragment, or the argument of createRoutesFromElements(). */
@@ -216,7 +220,7 @@ export class RouteCollector {
       def.set(name, value, attr)
     }
     const built = def.build()
-    if (built) this.emit(built, ctx, ts.isJsxElement(node) ? (child: Ctx) => { this.fromJsxNodes(s, node.children, child); } : undefined)
+    if (built) this.emit(s, node, built, ctx, ts.isJsxElement(node) ? (child: Ctx) => { this.fromJsxNodes(s, node.children, child); } : undefined)
   }
 }
 

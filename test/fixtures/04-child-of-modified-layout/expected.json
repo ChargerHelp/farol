@@ -33,7 +33,7 @@
     {
       "code": "routes-additive",
       "file": "src/routes.tsx",
-      "detail": "every existing route is unchanged and no line was removed"
+      "detail": "every existing route is unchanged, no line was removed and every added line of code is a new route, an import or a new declaration"
     },
     {
       "code": "new-file-in-new-route",

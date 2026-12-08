@@ -237467,6 +237467,58 @@ function unexplainedRemovedLines(file2, baseCode, headCode, removed) {
   }
   return removed.filter((line3) => !explained.has(line3));
 }
+function newRouteLines(file2, base, head) {
+  const baseKeys = new Set(base.routes.map((r) => r.key));
+  const lines = /* @__PURE__ */ new Set();
+  for (const span of head.spans ?? []) {
+    if (span.file !== file2 || baseKeys.has(span.key)) continue;
+    for (let line3 = span.start; line3 <= span.end; line3++) lines.add(line3);
+  }
+  return lines;
+}
+function codeLines(sf) {
+  const lines = /* @__PURE__ */ new Set();
+  const lineOf2 = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
+  const visit3 = (node2) => {
+    if (node2.kind >= import_typescript2.default.SyntaxKind.FirstJSDocNode && node2.kind <= import_typescript2.default.SyntaxKind.LastJSDocNode) return;
+    const children = node2.getChildren(sf);
+    if (children.length > 0) {
+      for (const child of children) visit3(child);
+      return;
+    }
+    if (import_typescript2.default.isJsxText(node2) && node2.containsOnlyTriviaWhiteSpaces) return;
+    const start = node2.getStart(sf);
+    if (node2.end <= start) return;
+    for (let line3 = lineOf2(start); line3 <= lineOf2(node2.end - 1); line3++) lines.add(line3);
+  };
+  visit3(sf);
+  return lines;
+}
+function isInertDeclaration(statement) {
+  if (import_typescript2.default.isFunctionDeclaration(statement)) return true;
+  if (!import_typescript2.default.isVariableStatement(statement)) return false;
+  return statement.declarationList.declarations.every((d) => {
+    const value = d.initializer;
+    if (value === void 0) return false;
+    return import_typescript2.default.isArrowFunction(value) || import_typescript2.default.isFunctionExpression(value) || import_typescript2.default.isStringLiteral(value) || import_typescript2.default.isNumericLiteral(value) || import_typescript2.default.isNoSubstitutionTemplateLiteral(value) || value.kind === import_typescript2.default.SyntaxKind.TrueKeyword || value.kind === import_typescript2.default.SyntaxKind.FalseKeyword || value.kind === import_typescript2.default.SyntaxKind.NullKeyword;
+  });
+}
+function unexplainedAddedLines(file2, headCode, added, newRoutes) {
+  if (added.length === 0) return [];
+  const { sourceFile: sf, errors } = parseIsolated(file2, headCode);
+  if (errors.length > 0) return [...added];
+  const code2 = codeLines(sf);
+  const addedSet = new Set(added);
+  const explained = /* @__PURE__ */ new Set();
+  for (const statement of sf.statements) {
+    const first = sf.getLineAndCharacterOfPosition(statement.getStart(sf)).line + 1;
+    const last = sf.getLineAndCharacterOfPosition(statement.end).line + 1;
+    const lines = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+    const newInert = isInertDeclaration(statement) && lines.every((line3) => addedSet.has(line3));
+    if (import_typescript2.default.isImportDeclaration(statement) || newInert) for (const line3 of lines) explained.add(line3);
+  }
+  return added.filter((line3) => code2.has(line3) && !explained.has(line3) && !newRoutes.has(line3));
+}
 function losesTokens(file2, baseCode, headCode) {
   const tokens2 = (code2) => {
     const { sourceFile: sf } = parseIsolated(file2, code2);
@@ -237558,6 +237610,15 @@ function isTypeOnlyModule(file2, code2, options) {
     const modifiers = import_typescript2.default.canHaveModifiers(s) ? import_typescript2.default.getModifiers(s) ?? [] : [];
     return modifiers.some((m) => m.kind === import_typescript2.default.SyntaxKind.DeclareKeyword) && !import_typescript2.default.isEnumDeclaration(s) && !import_typescript2.default.isVariableStatement(s);
   });
+}
+function routesFileProblems(file2, baseCode, headCode, baseRoutes, headRoutes) {
+  const removed = unexplainedRemovedLines(file2.path, baseCode, headCode, file2.removed.map((l) => l.line));
+  if (removed.length > 0) return [`${removed.length} line(s) removed (line ${removed.join(", ")} of the base)`];
+  const problems = [];
+  if (losesTokens(file2.path, baseCode, headCode)) problems.push("code of the base is gone though no line was removed (a string, JSX text, or code on an import line)");
+  const added = unexplainedAddedLines(file2.path, headCode, file2.added.map((l) => l.line), newRouteLines(file2.path, baseRoutes ?? headRoutes, headRoutes));
+  if (added.length > 0) problems.push(`${added.length} added line(s) of code are not part of a new route, an import or a new declaration (line ${added.join(", ")})`);
+  return problems;
 }
 
 // src/classify/reach.ts
@@ -238154,12 +238215,10 @@ function classify(input2) {
       const baseText = input2.baseText.get(file2.path);
       const headText = input2.headText.get(file2.path);
       if (baseText === void 0 || headText === void 0) throw new Error(`internal: missing base or head content of ${file2.path}`);
-      const removedLines = unexplainedRemovedLines(file2.path, baseText, headText, file2.removed.map((l) => l.line));
-      const lostCode = removedLines.length === 0 && losesTokens(file2.path, baseText, headText);
-      out.additive = tableChanges.length === 0 && removedLines.length === 0 && !lostCode;
-      if (removedLines.length > 0) reasons.push(reason("routes-not-additive", `${removedLines.length} line(s) removed (line ${removedLines.join(", ")} of the base)`, file2.path));
-      if (lostCode) reasons.push(reason("routes-not-additive", "code of the base is gone though no line was removed (a string, JSX text, or code on an import line)", file2.path));
-      if (out.additive) reasons.push(reason("routes-additive", "every existing route is unchanged and no line was removed", file2.path));
+      const problems = routesFileProblems(file2, baseText, headText, input2.baseRoutes, headRoutes);
+      out.additive = tableChanges.length === 0 && problems.length === 0;
+      for (const p of problems) reasons.push(reason("routes-not-additive", p, file2.path));
+      if (out.additive) reasons.push(reason("routes-additive", "every existing route is unchanged, no line was removed and every added line of code is a new route, an import or a new declaration", file2.path));
       continue;
     }
     if (input2.typeOnlyFiles?.has(file2.path)) {
@@ -251788,11 +251847,15 @@ var DefBuilder = class {
 };
 var RouteCollector = class {
   routes = [];
-  emit(def, ctx, children) {
+  spans = [];
+  emit(s, node2, def, ctx, children) {
     const segment = routeSegment(def);
     const path3 = def.path !== void 0 ? joinRoutePath(ctx.path, def.path) : ctx.path === "" ? "/" : ctx.path;
     const segments3 = [...ctx.segments, segment];
-    this.routes.push({ key: segments3.join(KEY_SEPARATOR), path: path3, index: def.index, entry: def.entry, modules: def.modules, layouts: ctx.layouts });
+    const key = segments3.join(KEY_SEPARATOR);
+    this.routes.push({ key, path: path3, index: def.index, entry: def.entry, modules: def.modules, layouts: ctx.layouts });
+    const line3 = (pos) => s.sf.getLineAndCharacterOfPosition(pos).line + 1;
+    this.spans.push({ key, file: s.file, start: line3(node2.getStart(s.sf)), end: line3(node2.getEnd()) });
     const childCtx = { segments: segments3, path: def.path !== void 0 ? path3 : ctx.path, layouts: def.entry === null ? ctx.layouts : [...ctx.layouts, def.entry] };
     children?.(childCtx);
   }
@@ -251869,7 +251932,7 @@ var RouteCollector = class {
       def.set(name, value, prop);
     }
     const built = def.build();
-    if (built) this.emit(built, ctx, children ? (child) => {
+    if (built) this.emit(s, obj, built, ctx, children ? (child) => {
       this.fromExpression(s, children, child);
     } : void 0);
   }
@@ -251912,7 +251975,7 @@ var RouteCollector = class {
       def.set(name, value, attr);
     }
     const built = def.build();
-    if (built) this.emit(built, ctx, import_typescript25.default.isJsxElement(node2) ? (child) => {
+    if (built) this.emit(s, node2, built, ctx, import_typescript25.default.isJsxElement(node2) ? (child) => {
       this.fromJsxNodes(s, node2.children, child);
     } : void 0);
   }
@@ -251994,7 +252057,8 @@ function extract2(input2) {
   const routes = collector.routes.sort((a, b) => compareStrings(a.key, b.key) || compareStrings(a.path, b.path));
   const dynamic = registry2.dynamic.sort((a, b) => compareStrings(a.file, b.file) || a.line - b.line || compareStrings(a.detail, b.detail));
   const sources = registry2.sources();
-  return { routes, dynamic, sources: sources.length > 0 ? sources : [input2.file] };
+  const spans = collector.spans.sort((a, b) => compareStrings(a.key, b.key) || compareStrings(a.file, b.file) || a.start - b.start);
+  return { routes, dynamic, sources: sources.length > 0 ? sources : [input2.file], spans };
 }
 var reactRouterAdapter = { name: "react-router", source: "file", extract: extract2 };
 
