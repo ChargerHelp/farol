@@ -9,10 +9,16 @@ export interface CodeRange {
   end: number
 }
 
-/** Code ranges of the head's routes, in `file`, whose key the base table does not have. */
+/**
+ * Code ranges of the head's routes, in `file`, whose key the base table does not have. A range that an existing
+ * route also has is left out: one route object can be a child of an existing route and of a new route, and code
+ * added to it runs for both.
+ */
 export function newRouteRanges(file: string, base: RouteTable, head: RouteTable): CodeRange[] {
   const baseKeys = new Set(base.routes.map((r) => r.key))
-  return head.spans.filter((s) => s.file === file && !baseKeys.has(s.key)).map(({ start, end }) => ({ start, end }))
+  const spans = head.spans.filter((s) => s.file === file)
+  const existing = new Set(spans.filter((s) => baseKeys.has(s.key)).map((s) => `${s.start}:${s.end}`))
+  return spans.filter((s) => !baseKeys.has(s.key) && !existing.has(`${s.start}:${s.end}`)).map(({ start, end }) => ({ start, end }))
 }
 
 const lineOf = (sf: ts.SourceFile, pos: number): number => sf.getLineAndCharacterOfPosition(pos).line + 1
@@ -172,6 +178,16 @@ export function unexplainedAddedLines(file: string, baseCode: string, headCode: 
   return added.filter((line) => unexplained.has(line))
 }
 
+/** The directives at the top of a file (`'use client'`, `'use strict'`), in order. Below other code they are plain strings. */
+function directivesOf(sf: ts.SourceFile): string[] {
+  const directives: string[] = []
+  for (const statement of sf.statements) {
+    if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break
+    directives.push(statement.expression.getText(sf))
+  }
+  return directives
+}
+
 export interface RoutesFileChange {
   file: { path: string; added: readonly number[]; removed: readonly number[] }
   baseCode: string
@@ -192,6 +208,8 @@ export function routesFileProblems(change: RoutesFileChange): string[] {
   if (parseIsolated(file.path, headCode).errors.length > 0) return ['the head of the file does not parse: no added line can be checked']
   if (parseIsolated(file.path, baseCode).errors.length > 0) return ['the base of the file does not parse: no added line can be checked']
   const problems: string[] = []
+  const [baseDirectives, headDirectives] = [baseCode, headCode].map((code) => directivesOf(parseIsolated(file.path, code).sourceFile).join(', ') || 'none')
+  if (baseDirectives !== headDirectives) problems.push(`the directives at the top of the file changed (base: ${baseDirectives}; head: ${headDirectives})`)
   if (losesTokens(file.path, baseCode, headCode)) problems.push('code of the base is gone though no line was removed (a string, JSX text, or code on an import line)')
   const added = unexplainedAddedLines(file.path, baseCode, headCode, file.added, newRouteRanges(file.path, change.baseTable, change.headTable))
   if (added.length > 0) problems.push(`${added.length} added line(s) of code are not part of a new route, an import or a new declaration (line ${added.join(', ')})`)

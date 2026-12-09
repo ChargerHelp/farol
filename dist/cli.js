@@ -237570,7 +237570,9 @@ function isTypeOnlyModule(file2, code2, options) {
 var import_typescript3 = __toESM(require_typescript(), 1);
 function newRouteRanges(file2, base, head) {
   const baseKeys = new Set(base.routes.map((r) => r.key));
-  return head.spans.filter((s) => s.file === file2 && !baseKeys.has(s.key)).map(({ start, end }) => ({ start, end }));
+  const spans = head.spans.filter((s) => s.file === file2);
+  const existing = new Set(spans.filter((s) => baseKeys.has(s.key)).map((s) => `${s.start}:${s.end}`));
+  return spans.filter((s) => !baseKeys.has(s.key) && !existing.has(`${s.start}:${s.end}`)).map(({ start, end }) => ({ start, end }));
 }
 var lineOf = (sf, pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
 function linesOf(sf, start, end) {
@@ -237675,6 +237677,14 @@ function unexplainedAddedLines(file2, baseCode, headCode, added, newRoutes) {
   for (const c of buildComments(sf)) for (const line3 of linesOf(sf, c.start, c.end)) unexplained.add(line3);
   return added.filter((line3) => unexplained.has(line3));
 }
+function directivesOf(sf) {
+  const directives = [];
+  for (const statement of sf.statements) {
+    if (!import_typescript3.default.isExpressionStatement(statement) || !import_typescript3.default.isStringLiteral(statement.expression)) break;
+    directives.push(statement.expression.getText(sf));
+  }
+  return directives;
+}
 function routesFileProblems(change) {
   const { file: file2, baseCode, headCode } = change;
   const removed = unexplainedRemovedLines(file2.path, baseCode, headCode, file2.removed);
@@ -237682,6 +237692,8 @@ function routesFileProblems(change) {
   if (parseIsolated(file2.path, headCode).errors.length > 0) return ["the head of the file does not parse: no added line can be checked"];
   if (parseIsolated(file2.path, baseCode).errors.length > 0) return ["the base of the file does not parse: no added line can be checked"];
   const problems = [];
+  const [baseDirectives, headDirectives] = [baseCode, headCode].map((code2) => directivesOf(parseIsolated(file2.path, code2).sourceFile).join(", ") || "none");
+  if (baseDirectives !== headDirectives) problems.push(`the directives at the top of the file changed (base: ${baseDirectives}; head: ${headDirectives})`);
   if (losesTokens(file2.path, baseCode, headCode)) problems.push("code of the base is gone though no line was removed (a string, JSX text, or code on an import line)");
   const added = unexplainedAddedLines(file2.path, baseCode, headCode, file2.added, newRouteRanges(file2.path, change.baseTable, change.headTable));
   if (added.length > 0) problems.push(`${added.length} added line(s) of code are not part of a new route, an import or a new declaration (line ${added.join(", ")})`);

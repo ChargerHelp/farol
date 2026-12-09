@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { newRouteRanges, routesFileProblems, unexplainedAddedLines, type CodeRange } from '../../src/classify/routes-file.js'
+import { reactRouterAdapter } from '../../src/routes/react-router/index.js'
 import type { RouteEntry, RouteTable } from '../../src/routes/types.js'
 
 const route = (key: string, entry: string | null, layouts: string[] = []): RouteEntry => ({ key, path: `/${key}`, index: false, entry, modules: entry ? [entry] : [], layouts })
@@ -122,6 +123,18 @@ describe('routes rule: added lines', () => {
     expect(newRouteRanges('r.tsx', table([], []), headTable)).toEqual([{ start: 2, end: 3 }, { start: 5, end: 6 }])
   })
 
+  it('does not take the code range of a route object that an existing route also uses', () => {
+    // `shared` is a child of the existing route `a` and of the new route `b`: code added to it runs for `a > s` too.
+    const table = (keys: string[], spans: RouteTable['spans']): RouteTable => ({ routes: keys.map((k) => route(k, null)), dynamic: [], sources: [], spans })
+    const headTable = table(['a', 'a > s', 'b', 'b > s'], [
+      { key: 'a', file: 'r.tsx', start: 20, end: 30 },
+      { key: 'a > s', file: 'r.tsx', start: 2, end: 10 },
+      { key: 'b', file: 'r.tsx', start: 40, end: 50 },
+      { key: 'b > s', file: 'r.tsx', start: 2, end: 10 },
+    ])
+    expect(newRouteRanges('r.tsx', table(['a', 'a > s'], []), headTable)).toEqual([{ start: 40, end: 50 }])
+  })
+
   it('does not explain a separator alone: it can join or split the code around it', () => {
     const base = "import { make } from './m'\nexport const router = make\n(opts)\n"
     expect(unexplainedAddedLines('r.tsx', base, "import { make } from './m'\nexport const router = make\n;\n(opts)\n", [3], [])).toEqual([3])
@@ -178,5 +191,23 @@ describe('routes rule: added lines', () => {
     expect(routesFileProblems({ file, baseCode: base, headCode: head, baseTable: headTable, headTable })).toEqual(['1 added line(s) of code are not part of a new route, an import or a new declaration (line 3)'])
     expect(routesFileProblems({ file: { path: 'r.tsx', added: [1], removed: [] }, baseCode: base, headCode: 'const = (', baseTable: headTable, headTable })).toEqual(['the head of the file does not parse: no added line can be checked'])
     expect(routesFileProblems({ file: { path: 'r.tsx', added: [3], removed: [] }, baseCode: 'const = (', headCode: head, baseTable: headTable, headTable })).toEqual(['the base of the file does not parse: no added line can be checked'])
+  })
+
+  it('says a route object shared with an existing route is not new, read by the React Router adapter', () => {
+    const extract = (code: string): RouteTable => reactRouterAdapter.extract({ file: 'r.tsx', code, files: [], resolve: (specifier) => ({ kind: 'external', specifier }), read: () => undefined })
+    const lines = (...l: string[]): string => l.join('\n') + '\n'
+    const base = lines("import { createBrowserRouter } from 'react-router'", 'const shared = {', "  path: 'orders',", '}', 'export const router = createBrowserRouter([', "  { path: '/', children: [shared] },", '])')
+    const head = lines("import { createBrowserRouter } from 'react-router'", 'const shared = {', "  path: 'orders',", "  loader: () => fetch('/x'),", '}', 'export const router = createBrowserRouter([', "  { path: '/', children: [shared] },", "  { path: '/admin', children: [shared] },", '])')
+    const problems = routesFileProblems({ file: { path: 'r.tsx', added: [4, 8], removed: [] }, baseCode: base, headCode: head, baseTable: extract(base), headTable: extract(head) })
+    expect(problems).toEqual(['1 added line(s) of code are not part of a new route, an import or a new declaration (line 4)'])
+  })
+
+  it('says when the directives at the top of the file change: an import above them turns them into plain strings', () => {
+    const body = "export const r = make([\n  { path: '/a' },\n])\n"
+    const base = `'use client'\n${body}`
+    const table: RouteTable = { routes: [route('a', null)], dynamic: [], sources: [], spans: [] }
+    const change = (headCode: string, added: number[]) => routesFileProblems({ file: { path: 'r.tsx', added, removed: [] }, baseCode: base, headCode, baseTable: table, headTable: table })
+    expect(change(`import { a } from './a'\n'use client'\n${body}`, [1])).toEqual(["the directives at the top of the file changed (base: 'use client'; head: none)"])
+    expect(change(`'use client'\nimport { a } from './a'\n${body}`, [2])).toEqual([])
   })
 })
