@@ -78,7 +78,7 @@ and group layouts apart.
 
 **Additive rules.**
 
-- The routes file is additive when every existing route is unchanged, no line was removed, and every added line of code is part of a new route, an import, or a new function or constant (a `const`/`let` of functions or literals). Blank lines and comments do not count. A new router option or a new prop on a provider around `<Routes>` is not additive.
+- The routes file is additive when every existing route is unchanged, no line was removed, and all code on the added lines is a new route, an import of values under new names, or a new type, function or constant (a `const`/`let` of functions or literals). Blank lines and comments do not count, except a comment that changes the build (a JSX pragma, a webpack or Vite import comment). Not additive: a new router option, a new prop on a provider around `<Routes>`, a side-effect import (`import './x'`), a new route that calls code when the file loads (`loader: makeLoader(client)`), a new name the file already uses, and a line that holds only `;` or `,`.
 - A barrel is additive when it only adds `export` declarations.
 - An i18n JSON file is additive when it only adds keys.
 - A file that only declares types, in both versions, is `type-only-change`.

@@ -99,8 +99,7 @@ export class RouteCollector {
     const segments = [...ctx.segments, segment]
     const key = segments.join(KEY_SEPARATOR)
     this.routes.push({ key, path, index: def.index, entry: def.entry, modules: def.modules, layouts: ctx.layouts })
-    const line = (pos: number): number => s.sf.getLineAndCharacterOfPosition(pos).line + 1
-    this.spans.push({ key, file: s.file, start: line(node.getStart(s.sf)), end: line(node.getEnd()) })
+    this.spans.push({ key, file: s.file, start: node.getStart(s.sf), end: node.end })
     const childCtx: Ctx = { segments, path: def.path !== undefined ? path : ctx.path, layouts: def.entry === null ? ctx.layouts : [...ctx.layouts, def.entry] }
     children?.(childCtx)
   }

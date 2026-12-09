@@ -9,6 +9,7 @@ afterAll(() => {
 
 const ROUTES = 'src/routes.tsx'
 const codes = (o: Output): string[] => o.reasons.map((r) => r.code)
+const notAdditive = (o: Output): string[] => o.reasons.filter((r) => r.code === 'routes-not-additive' && r.file === ROUTES).map((r) => r.detail)
 const app = (change: Change, setup: Change): Promise<Output> => analyzeVariant('17-test-only', cleanups, change, setup)
 
 /** The base router also takes an options object: code in the routes file that is not a route. */
@@ -47,16 +48,28 @@ const withJsxRoutes: Change = (repo) => {
 describe('an added line in the routes file that is not a route', () => {
   it('is not additive when it adds a router option', async () => {
     const o = await app((repo) => { edit(repo, ROUTES, "  basename: '/app',\n", "  basename: '/app',\n  future: { v7_relativeSplatPath: true },\n") }, withRouterOptions)
-    expect(o.classification).not.toBe('isolated')
+    expect(o.classification).toBe('touches-existing')
     expect(codes(o)).not.toContain('routes-additive')
-    expect(o.reasons).toContainEqual(expect.objectContaining({ code: 'routes-not-additive', file: ROUTES }))
+    expect(notAdditive(o)).toEqual([expect.stringContaining('(line 20)')])
   })
 
   it('is not additive when it adds a prop to a provider around <Routes>', async () => {
     const o = await app((repo) => { edit(repo, ROUTES, '      mode="lax"\n', '      mode="lax"\n      strict\n') }, withJsxRoutes)
-    expect(o.classification).not.toBe('isolated')
+    expect(o.classification).toBe('touches-existing')
     expect(codes(o)).not.toContain('routes-additive')
-    expect(o.reasons).toContainEqual(expect.objectContaining({ code: 'routes-not-additive', file: ROUTES }))
+    expect(notAdditive(o)).toEqual([expect.stringContaining('(line 14)')])
+  })
+
+  it('is not additive when it adds a side-effect import', async () => {
+    const o = await app((repo) => { edit(repo, ROUTES, "import HomePage from './pages/HomePage'\n", "import HomePage from './pages/HomePage'\nimport './styles/global.css'\n") }, withRouterOptions)
+    expect(o.classification).toBe('touches-existing')
+    expect(notAdditive(o)).toEqual([expect.stringContaining('(line 4)')])
+  })
+
+  it('is not additive when a new route shares its line with other code', async () => {
+    const o = await app((repo) => { repo.write(ROUTES, `${repo.read(ROUTES)}export const more = [{ path: '/more', element: <AboutPage /> }]; void setup()\n`) }, withRouterOptions)
+    expect(o.classification).toBe('touches-existing')
+    expect(notAdditive(o)).toEqual([expect.stringContaining('(line 21)')])
   })
 
   it('stays additive when the added lines are a new route and its import', async () => {

@@ -1,7 +1,6 @@
 import ts from 'typescript'
 import { isDeepStrictEqual } from 'node:util'
 import { codeTokens, isTypeOnlyImport, keepsInlineTypeStatements, parseIsolated, TS_FILE } from '../project/parse.js'
-import type { ChangedFile } from '../git/types.js'
 import type { RouteEntry, RouteTable } from '../routes/types.js'
 
 export interface AdditiveResult {
@@ -44,7 +43,7 @@ export function compareRouteTables(base: RouteTable, head: RouteTable): RouteCha
 }
 
 /** Bindings of the import declarations of a file, per module specifier. */
-function importBindings(sf: ts.SourceFile): Map<string, Set<string>> {
+export function importBindings(sf: ts.SourceFile): Map<string, Set<string>> {
   const result = new Map<string, Set<string>>()
   for (const statement of sf.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue
@@ -55,15 +54,30 @@ function importBindings(sf: ts.SourceFile): Map<string, Set<string>> {
   return result
 }
 
-function declarationBindings(decl: ts.ImportDeclaration): string[] {
+/** One name an import binds: `key` is `imported as local` (`default` and `*` for those imports). */
+export interface ImportBinding {
+  key: string
+  local: string
+  /** An inline type binding (`import { type T }`): it binds no value. */
+  typeOnly: boolean
+}
+
+export function bindingsOf(decl: ts.ImportDeclaration): ImportBinding[] {
   const clause = decl.importClause
   if (!clause) return []
-  const bindings: string[] = []
-  if (clause.name) bindings.push(`default as ${clause.name.text}`)
+  const bindings: ImportBinding[] = []
+  const add = (imported: string, local: string, typeOnly: boolean): void => {
+    bindings.push({ key: `${imported} as ${local}`, local, typeOnly })
+  }
+  if (clause.name) add('default', clause.name.text, false)
   const named = clause.namedBindings
-  if (named && ts.isNamespaceImport(named)) bindings.push(`* as ${named.name.text}`)
-  if (named && ts.isNamedImports(named)) for (const el of named.elements) bindings.push(`${(el.propertyName ?? el.name).text} as ${el.name.text}`)
+  if (named && ts.isNamespaceImport(named)) add('*', named.name.text, false)
+  if (named && ts.isNamedImports(named)) for (const el of named.elements) add((el.propertyName ?? el.name).text, el.name.text, el.isTypeOnly)
   return bindings
+}
+
+export function declarationBindings(decl: ts.ImportDeclaration): string[] {
+  return bindingsOf(decl).map((b) => b.key)
 }
 
 /**
@@ -87,74 +101,6 @@ export function unexplainedRemovedLines(file: string, baseCode: string, headCode
     for (let line = first; line <= last; line++) explained.add(line)
   }
   return removed.filter((line) => !explained.has(line))
-}
-
-/** Lines of the head's routes that the base table does not have (by key), in `file`. Empty when the head has no spans. */
-export function newRouteLines(file: string, base: RouteTable, head: RouteTable): Set<number> {
-  const baseKeys = new Set(base.routes.map((r) => r.key))
-  const lines = new Set<number>()
-  for (const span of head.spans ?? []) {
-    if (span.file !== file || baseKeys.has(span.key)) continue
-    for (let line = span.start; line <= span.end; line++) lines.add(line)
-  }
-  return lines
-}
-
-/** Lines that hold code: the lines of every token (comments and blank lines are not tokens). */
-function codeLines(sf: ts.SourceFile): Set<number> {
-  const lines = new Set<number>()
-  const lineOf = (pos: number): number => sf.getLineAndCharacterOfPosition(pos).line + 1
-  const visit = (node: ts.Node): void => {
-    if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode) return
-    const children = node.getChildren(sf)
-    if (children.length > 0) {
-      for (const child of children) visit(child)
-      return
-    }
-    if (ts.isJsxText(node) && node.containsOnlyTriviaWhiteSpaces) return
-    const start = node.getStart(sf)
-    if (node.end <= start) return
-    for (let line = lineOf(start); line <= lineOf(node.end - 1); line++) lines.add(line)
-  }
-  visit(sf)
-  return lines
-}
-
-/**
- * A top-level declaration that runs no code when the module loads: a function declaration, or `const`/`let` whose
- * values are functions or literals. Existing code cannot use a new one without a changed line.
- */
-function isInertDeclaration(statement: ts.Statement): boolean {
-  if (ts.isFunctionDeclaration(statement)) return true
-  if (!ts.isVariableStatement(statement)) return false
-  return statement.declarationList.declarations.every((d) => {
-    const value = d.initializer
-    if (value === undefined) return false
-    return ts.isArrowFunction(value) || ts.isFunctionExpression(value) || ts.isStringLiteral(value) || ts.isNumericLiteral(value)
-      || ts.isNoSubstitutionTemplateLiteral(value) || value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword
-  })
-}
-
-/**
- * Added lines of a routes file that change something other than routes: lines with code that are not part of an
- * import declaration, of a new inert declaration (all its lines added), or of `newRoutes` (the lines of routes the
- * base did not have). Blank lines and comments change nothing. Any parse problem leaves every line unexplained.
- */
-export function unexplainedAddedLines(file: string, headCode: string, added: readonly number[], newRoutes: ReadonlySet<number>): number[] {
-  if (added.length === 0) return []
-  const { sourceFile: sf, errors } = parseIsolated(file, headCode)
-  if (errors.length > 0) return [...added]
-  const code = codeLines(sf)
-  const addedSet = new Set(added)
-  const explained = new Set<number>()
-  for (const statement of sf.statements) {
-    const first = sf.getLineAndCharacterOfPosition(statement.getStart(sf)).line + 1
-    const last = sf.getLineAndCharacterOfPosition(statement.end).line + 1
-    const lines = Array.from({ length: last - first + 1 }, (_, i) => first + i)
-    const newInert = isInertDeclaration(statement) && lines.every((line) => addedSet.has(line))
-    if (ts.isImportDeclaration(statement) || newInert) for (const line of lines) explained.add(line)
-  }
-  return added.filter((line) => code.has(line) && !explained.has(line) && !newRoutes.has(line))
 }
 
 /**
@@ -281,19 +227,4 @@ export function isTypeOnlyModule(file: string, code: string, options: ts.Compile
     const modifiers = ts.canHaveModifiers(s) ? (ts.getModifiers(s) ?? []) : []
     return modifiers.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword) && !ts.isEnumDeclaration(s) && !ts.isVariableStatement(s)
   })
-}
-
-/**
- * Why a modified routes file is not only new routes, beyond its route table: removed lines, base code that is gone,
- * and added code outside new routes and imports. Empty when the file only adds routes. A null `baseRoutes` means
- * the head table is also the base, so no route is new.
- */
-export function routesFileProblems(file: ChangedFile, baseCode: string, headCode: string, baseRoutes: RouteTable | null, headRoutes: RouteTable): string[] {
-  const removed = unexplainedRemovedLines(file.path, baseCode, headCode, file.removed.map((l) => l.line))
-  if (removed.length > 0) return [`${removed.length} line(s) removed (line ${removed.join(', ')} of the base)`]
-  const problems: string[] = []
-  if (losesTokens(file.path, baseCode, headCode)) problems.push('code of the base is gone though no line was removed (a string, JSX text, or code on an import line)')
-  const added = unexplainedAddedLines(file.path, headCode, file.added.map((l) => l.line), newRouteLines(file.path, baseRoutes ?? headRoutes, headRoutes))
-  if (added.length > 0) problems.push(`${added.length} added line(s) of code are not part of a new route, an import or a new declaration (line ${added.join(', ')})`)
-  return problems
 }

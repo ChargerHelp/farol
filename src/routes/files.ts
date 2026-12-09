@@ -38,5 +38,6 @@ export function routeTable(routes: RouteEntry[], dynamic: DynamicRoute[], source
     routes: [...byKey.values()].sort((a, b) => compareStrings(a.key, b.key) || compareStrings(a.path, b.path)),
     dynamic: dynamic.sort((a, b) => compareStrings(a.file, b.file) || a.line - b.line || compareStrings(a.detail, b.detail)),
     sources: [...new Set(sources)].sort(compareStrings),
+    spans: [],
   }
 }

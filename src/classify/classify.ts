@@ -5,7 +5,8 @@ import type { ImportGraph, ParseError } from '../project/graph.js'
 import { KEY_SEPARATOR } from '../routes/paths.js'
 import { editedEntryFiles, markEdited, reachedKeys } from './entry-files.js'
 import type { DynamicRoute, RouteTable } from '../routes/types.js'
-import { checkBarrelAdditive, checkI18nAdditive, compareRouteTables, JsonParseError, routesFileProblems } from './additive.js'
+import { checkBarrelAdditive, checkI18nAdditive, compareRouteTables, JsonParseError } from './additive.js'
+import { routesFileProblems } from './routes-file.js'
 import { createReachIndex, describeHits, reachFrom, routesReaching, type ReachIndex } from './reach.js'
 import { generatorInputReach } from './generated.js'
 import { classificationFrom, reason, REASONS, sortReasons, type Classification, type Reason } from './reasons.js'
@@ -282,7 +283,7 @@ export function classify(input: ClassifyInput): ClassifyResult {
       const baseText = input.baseText.get(file.path)
       const headText = input.headText.get(file.path)
       if (baseText === undefined || headText === undefined) throw new Error(`internal: missing base or head content of ${file.path}`)
-      const problems = routesFileProblems(file, baseText, headText, input.baseRoutes, headRoutes)
+      const problems = routesFileProblems({ file: { path: file.path, added: file.added.map((l) => l.line), removed: file.removed.map((l) => l.line) }, baseCode: baseText, headCode: headText, baseTable, headTable: headRoutes })
       out.additive = tableChanges.length === 0 && problems.length === 0
       for (const p of problems) reasons.push(reason('routes-not-additive', p, file.path))
       if (out.additive) reasons.push(reason('routes-additive', 'every existing route is unchanged, no line was removed and every added line of code is a new route, an import or a new declaration', file.path))

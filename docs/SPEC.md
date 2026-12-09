@@ -126,7 +126,7 @@ Support these forms, which cover centralized routes:
 - An array of objects passed to createBrowserRouter, createHashRouter or createMemoryRouter, or exported as a constant, with path, index, element, Component, lazy and children.
 - JSX with `<Routes>`/`<Route>` and createRoutesFromElements.
 
-For each route, produce: a stable key, the full path, the index flag, the entry module and the layout chain (modules of the ancestor routes that have a component). The table also gives the span of each route: the file and the lines of its declaration (object literal or `<Route>` element), children included.
+For each route, produce: a stable key, the full path, the index flag, the entry module and the layout chain (modules of the ancestor routes that have a component). The table also gives the span of each route: the file and the character offsets of its declaration (object literal or `<Route>` element), children included.
 
 - Full path: concatenate the ancestors' paths; absolute paths in children replace the prefix; routes without a path are layouts.
 - Entry module: resolve the identifier used in `element={<X/>}` or `Component: X` to its import declaration and to the file. In `lazy: () => import("./X")`, use the import literal.
@@ -148,7 +148,7 @@ Only three roles have an additive rule. Any other existing file that is modified
 
 | Role | It is additive when | Check |
 |---|---|---|
-| routes | Every route of the base exists in the head with the same key, entry module and layout chain, the file's normalized diff has no removed lines, and every added line with code is in the span of a new route, in an import declaration, or in a new top-level declaration that runs no code on load (a function, or `const`/`let` of functions or literals) | Compare the base and head route tables; check the added lines against the head spans |
+| routes | Every route of the base exists in the head with the same key, entry module and layout chain, the file's normalized diff has no removed lines, and every token of an added line is in a new route that runs no code on load, in an import that binds a value under names the base does not use (or already imports from the same module), or in a new inert top-level declaration (type, function, `const`/`let` of functions or literals, with names the base does not use); a comma counts with the token before it, and a comment that changes the build (`@jsx…`, `webpack…:`, `@vite-ignore`) does not count as a comment | Compare the base and head route tables; check the tokens of added lines against the head spans |
 | barrel | The file only contains export declarations, and every binding the base exports (module, name, alias, type-only) is exported by the head the same way | Base AST against head AST |
 | i18n | Every key of the base exists in the head with the same value | Deep comparison of the JSONs |
 

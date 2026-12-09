@@ -113,7 +113,7 @@ function changedRoutesBase(files: readonly ChangedFile[], ws: Workspace): string
 async function baseRouteTable(ctx: Context, ws: Workspace, mergeBaseSha: string, basePath: string): Promise<RouteTable> {
   const files = await listFiles(ctx.repoRoot, mergeBaseSha)
   const routeFiles = ws.routesFromDirectory ? filesUnder(files, basePath) : []
-  if (ws.routesFromDirectory ? routeFiles.length === 0 : !files.includes(basePath)) return { routes: [], dynamic: [], sources: [] }
+  if (ws.routesFromDirectory ? routeFiles.length === 0 : !files.includes(basePath)) return { routes: [], dynamic: [], sources: [], spans: [] }
   // The table may be split across modules: every source file of the base is readable, as in the head.
   const contents = await readFiles(ctx.repoRoot, mergeBaseSha, files.filter((f) => SOURCE_EXTENSIONS.has(posix.extname(f)) || f === basePath))
   const code = ws.routesFromDirectory ? '' : contents.get(basePath)
