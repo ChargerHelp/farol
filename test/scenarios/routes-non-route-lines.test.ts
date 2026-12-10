@@ -82,6 +82,15 @@ describe('an added line in the routes file that is not a route', () => {
     expect(codes(o)).not.toContain('routes-not-additive')
   })
 
+  it('is not additive when it imports a new style sheet: the bundler adds its rules to every page', async () => {
+    const o = await app((repo) => {
+      repo.write('src/styles/theme.css', 'body { color: red; }\n')
+      edit(repo, ROUTES, "import { AboutPage } from '@/pages/AboutPage'\n", "import { AboutPage } from '@/pages/AboutPage'\nimport theme from './styles/theme.css'\n")
+    }, withJsxRoutes)
+    expect(o.classification).toBe('touches-existing')
+    expect(notAdditive(o)).toEqual([expect.stringContaining('(line 5)')])
+  })
+
   it('is not additive when it imports an unchanged module the file did not import: its code now runs on every page', async () => {
     const o = await app((repo) => {
       edit(repo, ROUTES, "import { AboutPage } from '@/pages/AboutPage'\n", "import { AboutPage } from '@/pages/AboutPage'\nimport { ProductsPage } from './pages/ProductsPage'\n")

@@ -288,7 +288,7 @@ export function classify(input: ClassifyInput): ClassifyResult {
       const problems = routesFileProblems({ file: { path: file.path, added: file.added.map((l) => l.line), removed: file.removed.map((l) => l.line) }, baseCode: baseText, headCode: headText, baseTable, headTable: headRoutes, isNewModule: (specifier) => input.isNewModule?.(file.path, specifier) === true })
       out.additive = tableChanges.length === 0 && problems.length === 0
       for (const p of problems) reasons.push(reason('routes-not-additive', p, file.path))
-      if (out.additive) reasons.push(reason('routes-additive', 'every existing route is unchanged, no line was removed and every added line of code is a new route, an import or a new declaration', file.path))
+      if (out.additive) reasons.push(reason('routes-additive', 'every existing route is unchanged, no line was removed and every added line of code is a new route, an inert import or a new declaration', file.path))
       continue
     }
     // Before the barrel rule: a barrel named as an entry point can also be a file of types only.

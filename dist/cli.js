@@ -237638,8 +237638,26 @@ function bindsValue(statement) {
   const clause = statement.importClause;
   return clause !== void 0 && !isTypeOnlyImport(clause) && bindingsOf(statement).some((b) => !b.typeOnly);
 }
-function valueImports(sf) {
-  return new Set(sf.statements.filter((s) => import_typescript3.default.isImportDeclaration(s) && import_typescript3.default.isStringLiteral(s.moduleSpecifier) && bindsValue(s)).map((s) => s.moduleSpecifier.text));
+function valueNamesOf(sf) {
+  const names = /* @__PURE__ */ new Set();
+  const walk = (node2) => {
+    if (import_typescript3.default.isImportDeclaration(node2) || import_typescript3.default.isTypeNode(node2) || import_typescript3.default.isInterfaceDeclaration(node2) || import_typescript3.default.isTypeAliasDeclaration(node2)) return;
+    if (import_typescript3.default.isPropertyAccessExpression(node2)) {
+      walk(node2.expression);
+    } else if (import_typescript3.default.isPropertyAssignment(node2)) {
+      if (import_typescript3.default.isComputedPropertyName(node2.name)) walk(node2.name);
+      walk(node2.initializer);
+    } else {
+      if (import_typescript3.default.isIdentifier(node2)) names.add(node2.text);
+      import_typescript3.default.forEachChild(node2, walk);
+    }
+  };
+  walk(sf);
+  return names;
+}
+function runModules(sf) {
+  const read = valueNamesOf(sf);
+  return new Set(sf.statements.flatMap((s) => import_typescript3.default.isImportDeclaration(s) && import_typescript3.default.isStringLiteral(s.moduleSpecifier) && bindsValue(s) && bindingsOf(s).some((b) => !b.typeOnly && read.has(b.local)) ? [s.moduleSpecifier.text] : []));
 }
 function isInertImport(statement, base, isNewModule) {
   const clause = statement.importClause;
@@ -237661,7 +237679,7 @@ function unexplainedAddedLines(file2, baseCode, headCode, added, newRoutes, isNe
   const { sourceFile: sf, errors } = parseIsolated(file2, headCode);
   if (errors.length > 0 || base.errors.length > 0) return [...added];
   const addedSet = new Set(added);
-  const facts = { names: namesOf(base.sourceFile), imports: importBindings(base.sourceFile), runs: valueImports(base.sourceFile) };
+  const facts = { names: namesOf(base.sourceFile), imports: importBindings(base.sourceFile), runs: runModules(base.sourceFile) };
   const explained = [];
   for (const statement of sf.statements) {
     if (isInertStatement(sf, statement, addedSet, facts, isNewModule)) explained.push({ start: statement.getStart(sf), end: statement.end });
@@ -237696,14 +237714,16 @@ function routesFileProblems(change) {
   const { file: file2, baseCode, headCode } = change;
   const removed = unexplainedRemovedLines(file2.path, baseCode, headCode, file2.removed);
   if (removed.length > 0) return [`${removed.length} line(s) removed (line ${removed.join(", ")} of the base)`];
-  if (parseIsolated(file2.path, headCode).errors.length > 0) return ["the head of the file does not parse: no added line can be checked"];
-  if (parseIsolated(file2.path, baseCode).errors.length > 0) return ["the base of the file does not parse: no added line can be checked"];
+  const base = parseIsolated(file2.path, baseCode);
+  const head = parseIsolated(file2.path, headCode);
+  if (head.errors.length > 0) return ["the head of the file does not parse: no added line can be checked"];
+  if (base.errors.length > 0) return ["the base of the file does not parse: no added line can be checked"];
   const problems = [];
-  const [baseDirectives, headDirectives] = [baseCode, headCode].map((code2) => directivesOf(parseIsolated(file2.path, code2).sourceFile).join(", ") || "none");
+  const [baseDirectives, headDirectives] = [base, head].map((parsed) => directivesOf(parsed.sourceFile).join(", ") || "none");
   if (baseDirectives !== headDirectives) problems.push(`the directives at the top of the file changed (base: ${baseDirectives}; head: ${headDirectives})`);
   if (losesTokens(file2.path, baseCode, headCode)) problems.push("code of the base is gone though no line was removed (a string, JSX text, or code on an import line)");
   const added = unexplainedAddedLines(file2.path, baseCode, headCode, file2.added, newRouteRanges(file2.path, change.baseTable, change.headTable), change.isNewModule);
-  if (added.length > 0) problems.push(`${added.length} added line(s) of code are not part of a new route, an import or a new declaration (line ${added.join(", ")})`);
+  if (added.length > 0) problems.push(`${added.length} added line(s) of code are not part of a new route, an inert import or a new declaration (line ${added.join(", ")})`);
   return problems;
 }
 
@@ -238304,7 +238324,7 @@ function classify(input2) {
       const problems = routesFileProblems({ file: { path: file2.path, added: file2.added.map((l) => l.line), removed: file2.removed.map((l) => l.line) }, baseCode: baseText, headCode: headText, baseTable, headTable: headRoutes, isNewModule: (specifier) => input2.isNewModule?.(file2.path, specifier) === true });
       out.additive = tableChanges.length === 0 && problems.length === 0;
       for (const p of problems) reasons.push(reason("routes-not-additive", p, file2.path));
-      if (out.additive) reasons.push(reason("routes-additive", "every existing route is unchanged, no line was removed and every added line of code is a new route, an import or a new declaration", file2.path));
+      if (out.additive) reasons.push(reason("routes-additive", "every existing route is unchanged, no line was removed and every added line of code is a new route, an inert import or a new declaration", file2.path));
       continue;
     }
     if (input2.typeOnlyFiles?.has(file2.path)) {
@@ -252843,8 +252863,8 @@ async function baseRouteTable(ctx, ws, mergeBaseSha, basePath) {
   return extractRoutes(ctx, resolver, basePath, code2, routeFiles);
 }
 function newModuleOf(ctx, ws, files) {
-  const added = new Set(files.filter((f) => f.status === "added").map((f) => f.path));
-  const resolve11 = moduleResolver(ctx, createResolverContext({ fs: ws.fs, options: ws.project.options, configPath: ws.project.configPath, projectDir: toPosix(ctx.projectDir) }));
+  const added = new Set(files.filter((f) => f.status === "added" && isScriptFile(f.path)).map((f) => f.path));
+  const resolve11 = moduleResolver(ctx, ws.project);
   return (fromFile, specifier) => {
     const r = resolve11(specifier, fromFile);
     return r.kind === "module" && added.has(r.file);

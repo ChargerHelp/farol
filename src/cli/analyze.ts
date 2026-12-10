@@ -124,10 +124,10 @@ async function baseRouteTable(ctx: Context, ws: Workspace, mergeBaseSha: string,
   return extractRoutes(ctx, resolver, basePath, code, routeFiles)
 }
 
-/** Whether an import specifier of a head file names a file the PR adds. */
+/** Whether an import specifier of a head file names a script file the PR adds (a new style sheet styles every page). */
 function newModuleOf(ctx: Context, ws: Workspace, files: readonly ChangedFile[]): (fromFile: string, specifier: string) => boolean {
-  const added = new Set(files.filter((f) => f.status === 'added').map((f) => f.path))
-  const resolve = moduleResolver(ctx, createResolverContext({ fs: ws.fs, options: ws.project.options, configPath: ws.project.configPath, projectDir: toPosix(ctx.projectDir) }))
+  const added = new Set(files.filter((f) => f.status === 'added' && isScriptFile(f.path)).map((f) => f.path))
+  const resolve = moduleResolver(ctx, ws.project)
   return (fromFile, specifier) => {
     const r = resolve(specifier, fromFile)
     return r.kind === 'module' && added.has(r.file)

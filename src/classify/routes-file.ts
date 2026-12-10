@@ -113,20 +113,43 @@ function isInertDeclaration(statement: ts.Statement, baseNames: ReadonlySet<stri
   return statement.declarationList.declarations.every((d) => ts.isIdentifier(d.name) && !baseNames.has(d.name.text) && d.initializer !== undefined && isInertValue(d.initializer))
 }
 
-/** An import that binds a value: its module runs. An import that binds no value may or may not run its module. */
+/** An import that binds a value. An import that binds no value may or may not run its module. */
 function bindsValue(statement: ts.ImportDeclaration): boolean {
   const clause = statement.importClause
   return clause !== undefined && !isTypeOnlyImport(clause) && bindingsOf(statement).some((b) => !b.typeOnly)
 }
 
-/** Specifiers of the modules a file imports with a value binding. */
-function valueImports(sf: ts.SourceFile): Set<string> {
-  return new Set(sf.statements.filter((s) => ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier) && bindsValue(s)).map((s) => ((s as ts.ImportDeclaration).moduleSpecifier as ts.StringLiteral).text))
+/** Names a file reads as values: not in imports, types, property names or property accesses (`o.name`). */
+function valueNamesOf(sf: ts.SourceFile): Set<string> {
+  const names = new Set<string>()
+  const walk = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return
+    if (ts.isPropertyAccessExpression(node)) {
+      walk(node.expression)
+    } else if (ts.isPropertyAssignment(node)) {
+      if (ts.isComputedPropertyName(node.name)) walk(node.name)
+      walk(node.initializer)
+    } else {
+      if (ts.isIdentifier(node)) names.add(node.text)
+      ts.forEachChild(node, walk)
+    }
+  }
+  walk(sf)
+  return names
+}
+
+/**
+ * Specifiers of the modules a file runs: it imports a value from them and reads that value. The build drops an import
+ * whose names are only used as types, so the module of such an import does not run.
+ */
+function runModules(sf: ts.SourceFile): Set<string> {
+  const read = valueNamesOf(sf)
+  return new Set(sf.statements.flatMap((s) => ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier) && bindsValue(s) && bindingsOf(s).some((b) => !b.typeOnly && read.has(b.local)) ? [s.moduleSpecifier.text] : []))
 }
 
 /**
  * An import that changes nothing the base does: a type-only import, or one that binds a value of a module that the
- * base already imports with a value binding or that the PR adds, and whose bindings are each either already imported
+ * base already runs (`runModules`) or that the PR adds, and whose bindings are each either already imported
  * by the base from the same module or a name the base file never writes. Any other import runs a module for every
  * page that did not run before (`import './x'`, `import {} from './x'`, or a value of an unchanged module the base does
  * not import).
@@ -170,7 +193,7 @@ export function unexplainedAddedLines(file: string, baseCode: string, headCode: 
   const { sourceFile: sf, errors } = parseIsolated(file, headCode)
   if (errors.length > 0 || base.errors.length > 0) return [...added]
   const addedSet = new Set(added)
-  const facts: BaseFacts = { names: namesOf(base.sourceFile), imports: importBindings(base.sourceFile), runs: valueImports(base.sourceFile) }
+  const facts: BaseFacts = { names: namesOf(base.sourceFile), imports: importBindings(base.sourceFile), runs: runModules(base.sourceFile) }
   const explained: CodeRange[] = []
   for (const statement of sf.statements) {
     if (isInertStatement(sf, statement, addedSet, facts, isNewModule)) explained.push({ start: statement.getStart(sf), end: statement.end })
@@ -217,20 +240,23 @@ export interface RoutesFileChange {
 }
 
 /**
- * Why a modified routes file is not only new routes, beyond its route table: removed lines, base code that is gone,
- * and added code that is not a new route, an inert import or a new inert declaration. Empty when it only adds routes.
+ * Why a modified routes file is not only new routes, beyond its route table: removed lines, a file that does not
+ * parse, directives at the top that changed, base code that is gone, and added code that is not a new route, an inert
+ * import or a new inert declaration. Empty when it only adds routes.
  */
 export function routesFileProblems(change: RoutesFileChange): string[] {
   const { file, baseCode, headCode } = change
   const removed = unexplainedRemovedLines(file.path, baseCode, headCode, file.removed)
   if (removed.length > 0) return [`${removed.length} line(s) removed (line ${removed.join(', ')} of the base)`]
-  if (parseIsolated(file.path, headCode).errors.length > 0) return ['the head of the file does not parse: no added line can be checked']
-  if (parseIsolated(file.path, baseCode).errors.length > 0) return ['the base of the file does not parse: no added line can be checked']
+  const base = parseIsolated(file.path, baseCode)
+  const head = parseIsolated(file.path, headCode)
+  if (head.errors.length > 0) return ['the head of the file does not parse: no added line can be checked']
+  if (base.errors.length > 0) return ['the base of the file does not parse: no added line can be checked']
   const problems: string[] = []
-  const [baseDirectives, headDirectives] = [baseCode, headCode].map((code) => directivesOf(parseIsolated(file.path, code).sourceFile).join(', ') || 'none')
+  const [baseDirectives, headDirectives] = [base, head].map((parsed) => directivesOf(parsed.sourceFile).join(', ') || 'none')
   if (baseDirectives !== headDirectives) problems.push(`the directives at the top of the file changed (base: ${baseDirectives}; head: ${headDirectives})`)
   if (losesTokens(file.path, baseCode, headCode)) problems.push('code of the base is gone though no line was removed (a string, JSX text, or code on an import line)')
   const added = unexplainedAddedLines(file.path, baseCode, headCode, file.added, newRouteRanges(file.path, change.baseTable, change.headTable), change.isNewModule)
-  if (added.length > 0) problems.push(`${added.length} added line(s) of code are not part of a new route, an import or a new declaration (line ${added.join(', ')})`)
+  if (added.length > 0) problems.push(`${added.length} added line(s) of code are not part of a new route, an inert import or a new declaration (line ${added.join(', ')})`)
   return problems
 }

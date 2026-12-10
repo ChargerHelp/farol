@@ -59,6 +59,11 @@ describe('routes rule: added lines', () => {
     // A module the base imports only for types does not run in the base.
     expect(added("import type { T } from './analytics'\n", "import { tracker } from './analytics'\n")).toEqual([1])
     expect(added("import { type T } from './analytics'\n", "import { tracker } from './analytics'\n")).toEqual([1])
+    // The build drops a base import whose names are used only as types, as a property name or in a type query.
+    const typeUseOnly = "import { T } from './analytics'\nexport type A = T | typeof T\nexport const o = { T: 1 }, p = o.T\n"
+    expect(added(typeUseOnly, "import { tracker } from './analytics'\n")).toEqual([1])
+    // A use as a value in JSX or a call keeps the base import.
+    expect(added("import { Page } from './analytics'\nexport const e = <Page />\n", "import { tracker } from './analytics'\n")).toEqual([])
   })
 
   it('explains new top-level declarations that run no code when the module loads', () => {
@@ -204,7 +209,7 @@ describe('routes rule: added lines', () => {
     const file = { path: 'r.tsx', added: [3], removed: [] }
     expect(routesFileProblems({ file, baseCode: base, headCode: head, baseTable: { ...headTable, routes: [route('a', null)] }, headTable })).toEqual([])
     // The same head with no new key in the base table: line 3 is not a new route.
-    expect(routesFileProblems({ file, baseCode: base, headCode: head, baseTable: headTable, headTable })).toEqual(['1 added line(s) of code are not part of a new route, an import or a new declaration (line 3)'])
+    expect(routesFileProblems({ file, baseCode: base, headCode: head, baseTable: headTable, headTable })).toEqual(['1 added line(s) of code are not part of a new route, an inert import or a new declaration (line 3)'])
     expect(routesFileProblems({ file: { path: 'r.tsx', added: [1], removed: [] }, baseCode: base, headCode: 'const = (', baseTable: headTable, headTable })).toEqual(['the head of the file does not parse: no added line can be checked'])
     expect(routesFileProblems({ file: { path: 'r.tsx', added: [3], removed: [] }, baseCode: 'const = (', headCode: head, baseTable: headTable, headTable })).toEqual(['the base of the file does not parse: no added line can be checked'])
   })
@@ -215,7 +220,7 @@ describe('routes rule: added lines', () => {
     const base = lines("import { createBrowserRouter } from 'react-router'", 'const shared = {', "  path: 'orders',", '}', 'export const router = createBrowserRouter([', "  { path: '/', children: [shared] },", '])')
     const head = lines("import { createBrowserRouter } from 'react-router'", 'const shared = {', "  path: 'orders',", "  loader: () => fetch('/x'),", '}', 'export const router = createBrowserRouter([', "  { path: '/', children: [shared] },", "  { path: '/admin', children: [shared] },", '])')
     const problems = routesFileProblems({ file: { path: 'r.tsx', added: [4, 8], removed: [] }, baseCode: base, headCode: head, baseTable: extract(base), headTable: extract(head) })
-    expect(problems).toEqual(['1 added line(s) of code are not part of a new route, an import or a new declaration (line 4)'])
+    expect(problems).toEqual(['1 added line(s) of code are not part of a new route, an inert import or a new declaration (line 4)'])
   })
 
   it('says when the directives at the top of the file change: an import above them turns them into plain strings', () => {
