@@ -72,12 +72,22 @@ describe('an added line in the routes file that is not a route', () => {
     expect(notAdditive(o)).toEqual([expect.stringContaining('(line 21)')])
   })
 
-  it('stays additive when the added lines are a new route and its import', async () => {
+  it('stays additive when the added lines are a new route and the import of its new page', async () => {
+    const o = await app((repo) => {
+      repo.write('src/pages/FaqPage.tsx', 'export function FaqPage() {\n  return <h1>FAQ</h1>\n}\n')
+      edit(repo, ROUTES, "import { AboutPage } from '@/pages/AboutPage'\n", "import { AboutPage } from '@/pages/AboutPage'\nimport { FaqPage } from './pages/FaqPage'\n")
+      edit(repo, ROUTES, '        <Route path="/about" element={<AboutPage />} />\n', '        <Route path="/about" element={<AboutPage />} />\n        <Route path="/faq" element={<FaqPage />} />\n')
+    }, withJsxRoutes)
+    expect(codes(o)).toContain('routes-additive')
+    expect(codes(o)).not.toContain('routes-not-additive')
+  })
+
+  it('is not additive when it imports an unchanged module the file did not import: its code now runs on every page', async () => {
     const o = await app((repo) => {
       edit(repo, ROUTES, "import { AboutPage } from '@/pages/AboutPage'\n", "import { AboutPage } from '@/pages/AboutPage'\nimport { ProductsPage } from './pages/ProductsPage'\n")
       edit(repo, ROUTES, '        <Route path="/about" element={<AboutPage />} />\n', '        <Route path="/about" element={<AboutPage />} />\n        <Route path="/products" element={<ProductsPage />} />\n')
     }, withJsxRoutes)
-    expect(codes(o)).toContain('routes-additive')
-    expect(codes(o)).not.toContain('routes-not-additive')
+    expect(o.classification).toBe('touches-existing')
+    expect(notAdditive(o)).toEqual([expect.stringContaining('(line 5)')])
   })
 })

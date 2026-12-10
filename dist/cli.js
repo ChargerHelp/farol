@@ -237589,7 +237589,7 @@ function forEachLeaf(sf, visit3) {
   walk(sf);
 }
 var isToken = (sf, leaf) => leaf.end > leaf.getStart(sf) && !(import_typescript3.default.isJsxText(leaf) && leaf.containsOnlyTriviaWhiteSpaces);
-var BUILD_COMMENT = /@jsx|\bwebpack[A-Z]\w*\s*:|@vite-ignore/;
+var BUILD_COMMENT = /@jsx|\bwebpack[A-Z]\w*\s*:|@vite-ignore|[@#]__(?:PURE|NO_SIDE_EFFECTS)__/;
 function buildComments(sf) {
   const ranges = [];
   const text = sf.getFullText();
@@ -237634,30 +237634,37 @@ function isInertDeclaration(statement, baseNames) {
   if (kind !== import_typescript3.default.NodeFlags.Const && kind !== import_typescript3.default.NodeFlags.Let) return false;
   return statement.declarationList.declarations.every((d) => import_typescript3.default.isIdentifier(d.name) && !baseNames.has(d.name.text) && d.initializer !== void 0 && isInertValue(d.initializer));
 }
-function isInertImport(statement, baseImports, baseNames) {
+function bindsValue(statement) {
+  const clause = statement.importClause;
+  return clause !== void 0 && !isTypeOnlyImport(clause) && bindingsOf(statement).some((b) => !b.typeOnly);
+}
+function valueImports(sf) {
+  return new Set(sf.statements.filter((s) => import_typescript3.default.isImportDeclaration(s) && import_typescript3.default.isStringLiteral(s.moduleSpecifier) && bindsValue(s)).map((s) => s.moduleSpecifier.text));
+}
+function isInertImport(statement, base, isNewModule) {
   const clause = statement.importClause;
   if (clause === void 0 || !import_typescript3.default.isStringLiteral(statement.moduleSpecifier)) return false;
   if (isTypeOnlyImport(clause)) return true;
-  const bindings = bindingsOf(statement);
-  if (bindings.every((b) => b.typeOnly)) return false;
-  const fromBase = baseImports.get(statement.moduleSpecifier.text);
-  return bindings.every((b) => fromBase?.has(b.key) === true || !baseNames.has(b.local));
+  const specifier = statement.moduleSpecifier.text;
+  if (!bindsValue(statement) || !(base.runs.has(specifier) || isNewModule(specifier))) return false;
+  const fromBase = base.imports.get(specifier);
+  return bindingsOf(statement).every((b) => fromBase?.has(b.key) === true || !base.names.has(b.local));
 }
-function isInertStatement(sf, statement, added, base) {
-  if (import_typescript3.default.isImportDeclaration(statement)) return isInertImport(statement, base.imports, base.names);
+function isInertStatement(sf, statement, added, base, isNewModule) {
+  if (import_typescript3.default.isImportDeclaration(statement)) return isInertImport(statement, base, isNewModule);
   if (!isInertDeclaration(statement, base.names)) return false;
   return linesOf(sf, statement.getStart(sf), statement.end).every((line3) => added.has(line3));
 }
-function unexplainedAddedLines(file2, baseCode, headCode, added, newRoutes) {
+function unexplainedAddedLines(file2, baseCode, headCode, added, newRoutes, isNewModule = () => false) {
   if (added.length === 0) return [];
   const base = parseIsolated(file2, baseCode);
   const { sourceFile: sf, errors } = parseIsolated(file2, headCode);
   if (errors.length > 0 || base.errors.length > 0) return [...added];
   const addedSet = new Set(added);
-  const facts = { names: namesOf(base.sourceFile), imports: importBindings(base.sourceFile) };
+  const facts = { names: namesOf(base.sourceFile), imports: importBindings(base.sourceFile), runs: valueImports(base.sourceFile) };
   const explained = [];
   for (const statement of sf.statements) {
-    if (isInertStatement(sf, statement, addedSet, facts)) explained.push({ start: statement.getStart(sf), end: statement.end });
+    if (isInertStatement(sf, statement, addedSet, facts, isNewModule)) explained.push({ start: statement.getStart(sf), end: statement.end });
   }
   const routeNodes = new Set(newRoutes.map((r) => `${r.start}:${r.end}`));
   const visit3 = (node2) => {
@@ -237695,7 +237702,7 @@ function routesFileProblems(change) {
   const [baseDirectives, headDirectives] = [baseCode, headCode].map((code2) => directivesOf(parseIsolated(file2.path, code2).sourceFile).join(", ") || "none");
   if (baseDirectives !== headDirectives) problems.push(`the directives at the top of the file changed (base: ${baseDirectives}; head: ${headDirectives})`);
   if (losesTokens(file2.path, baseCode, headCode)) problems.push("code of the base is gone though no line was removed (a string, JSX text, or code on an import line)");
-  const added = unexplainedAddedLines(file2.path, baseCode, headCode, file2.added, newRouteRanges(file2.path, change.baseTable, change.headTable));
+  const added = unexplainedAddedLines(file2.path, baseCode, headCode, file2.added, newRouteRanges(file2.path, change.baseTable, change.headTable), change.isNewModule);
   if (added.length > 0) problems.push(`${added.length} added line(s) of code are not part of a new route, an import or a new declaration (line ${added.join(", ")})`);
   return problems;
 }
@@ -238294,7 +238301,7 @@ function classify(input2) {
       const baseText = input2.baseText.get(file2.path);
       const headText = input2.headText.get(file2.path);
       if (baseText === void 0 || headText === void 0) throw new Error(`internal: missing base or head content of ${file2.path}`);
-      const problems = routesFileProblems({ file: { path: file2.path, added: file2.added.map((l) => l.line), removed: file2.removed.map((l) => l.line) }, baseCode: baseText, headCode: headText, baseTable, headTable: headRoutes });
+      const problems = routesFileProblems({ file: { path: file2.path, added: file2.added.map((l) => l.line), removed: file2.removed.map((l) => l.line) }, baseCode: baseText, headCode: headText, baseTable, headTable: headRoutes, isNewModule: (specifier) => input2.isNewModule?.(file2.path, specifier) === true });
       out.additive = tableChanges.length === 0 && problems.length === 0;
       for (const p of problems) reasons.push(reason("routes-not-additive", p, file2.path));
       if (out.additive) reasons.push(reason("routes-additive", "every existing route is unchanged, no line was removed and every added line of code is a new route, an import or a new declaration", file2.path));
@@ -252835,6 +252842,14 @@ async function baseRouteTable(ctx, ws, mergeBaseSha, basePath) {
   const resolver = createResolverContext({ fs: fs2, options: ws.project.options, configPath: ws.project.configPath, projectDir: toPosix(ctx.projectDir) });
   return extractRoutes(ctx, resolver, basePath, code2, routeFiles);
 }
+function newModuleOf(ctx, ws, files) {
+  const added = new Set(files.filter((f) => f.status === "added").map((f) => f.path));
+  const resolve11 = moduleResolver(ctx, createResolverContext({ fs: ws.fs, options: ws.project.options, configPath: ws.project.configPath, projectDir: toPosix(ctx.projectDir) }));
+  return (fromFile, specifier) => {
+    const r = resolve11(specifier, fromFile);
+    return r.kind === "module" && added.has(r.file);
+  };
+}
 async function manifestDiffs(ctx, files, select, baseSha, headSha) {
   const manifests = files.filter((f) => select(f.path));
   const base = await readFiles(ctx.repoRoot, baseSha, manifests.map((f) => f.oldPath ?? f.path));
@@ -252980,7 +252995,7 @@ async function runAnalyze(ctx, options, deps) {
       const existing = new Set((baseRoutes ?? ws.routes).routes.map((r) => r.key));
       const declImpactMap = declImpacts(baseOut, head, declChanged, () => true, { existing, erasedTypes: true });
       lap("base");
-      result = classify({ files, roleOf, isIgnored: ignoredOf, isGenerated: createGeneratedMatcher(ctx.config.generated.map((g) => g.files), ctx.projectPrefix, ctx.config.generated.length === 0 ? [] : await listFiles(ctx.repoRoot, meta3.head.sha)), generatorInputOf: createGeneratorInputOf(ctx.config.generated, ctx.projectPrefix), manifests, otherManifests, typeOnlyFiles, declImpacts: declImpactMap, ...backend && ws.backend ? { backend: { impacts: backend.impacts, configEntries: ws.backend.configEntries } } : {}, graph: ws.graph, routesFile: ws.routesFile, ...ws.routesFromDirectory ? { routesFromDirectory: true } : {}, headRoutes: ws.routes, baseRoutes, baseText, headText });
+      result = classify({ files, roleOf, isIgnored: ignoredOf, isGenerated: createGeneratedMatcher(ctx.config.generated.map((g) => g.files), ctx.projectPrefix, ctx.config.generated.length === 0 ? [] : await listFiles(ctx.repoRoot, meta3.head.sha)), generatorInputOf: createGeneratorInputOf(ctx.config.generated, ctx.projectPrefix), manifests, otherManifests, typeOnlyFiles, declImpacts: declImpactMap, ...backend && ws.backend ? { backend: { impacts: backend.impacts, configEntries: ws.backend.configEntries } } : {}, graph: ws.graph, routesFile: ws.routesFile, ...ws.routesFromDirectory ? { routesFromDirectory: true } : {}, headRoutes: ws.routes, baseRoutes, baseText, headText, isNewModule: newModuleOf(ctx, ws, files) });
     }
     for (const f of result.files) if (f.status === "added" && (f.role === "source" || f.role === "barrel") && isScriptFile(f.path) && isDeclarationsOnlyModule(f.path, readHead(f.path) ?? "x(")) f.declarationsOnly = true;
     lap("classify");

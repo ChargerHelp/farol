@@ -20,7 +20,7 @@ import { defaultCacheDir, loadLangWorkspace, readToml } from './lang-workspace.j
 import { diffPyproject, diffRequirementsTxt } from '../python/pyproject.js'
 import { UsageError } from '../config/load.js'
 import { EXIT_FAILURE, EXIT_OK, writeStdout } from './run.js'
-import { createAnalysisRoleOf, createIgnoreOf, extractRoutes, filesUnder, loadWorkspace, SOURCE_EXTENSIONS, type Workspace } from './workspace.js'
+import { createAnalysisRoleOf, createIgnoreOf, extractRoutes, filesUnder, loadWorkspace, moduleResolver, SOURCE_EXTENSIONS, type Workspace } from './workspace.js'
 import { diffManifest, ECOSYSTEM_FILES, MANIFESTS, ManifestParseError, type ManifestResult } from '../classify/dependencies.js'
 import { isTypeOnlyModule } from '../classify/additive.js'
 import { isDeclarationsOnlyModule, isScriptFile } from '../classify/declarations-only.js'
@@ -122,6 +122,16 @@ async function baseRouteTable(ctx: Context, ws: Workspace, mergeBaseSha: string,
   // Module resolution of the base uses the head compiler options: a tsconfig change is a global change anyway.
   const resolver = createResolverContext({ fs, options: ws.project.options, configPath: ws.project.configPath, projectDir: toPosix(ctx.projectDir) })
   return extractRoutes(ctx, resolver, basePath, code, routeFiles)
+}
+
+/** Whether an import specifier of a head file names a file the PR adds. */
+function newModuleOf(ctx: Context, ws: Workspace, files: readonly ChangedFile[]): (fromFile: string, specifier: string) => boolean {
+  const added = new Set(files.filter((f) => f.status === 'added').map((f) => f.path))
+  const resolve = moduleResolver(ctx, createResolverContext({ fs: ws.fs, options: ws.project.options, configPath: ws.project.configPath, projectDir: toPosix(ctx.projectDir) }))
+  return (fromFile, specifier) => {
+    const r = resolve(specifier, fromFile)
+    return r.kind === 'module' && added.has(r.file)
+  }
 }
 
 /** Dependency diff of every selected changed manifest, from its base and head contents. */
@@ -287,7 +297,7 @@ export async function runAnalyze(ctx: Context, options: AnalyzeOptions, deps: An
       const existing = new Set((baseRoutes ?? ws.routes).routes.map((r) => r.key))
       const declImpactMap = declImpacts(baseOut, head, declChanged, () => true, { existing, erasedTypes: true })
       lap('base')
-      result = classify({ files, roleOf, isIgnored: ignoredOf, isGenerated: createGeneratedMatcher(ctx.config.generated.map((g) => g.files), ctx.projectPrefix, ctx.config.generated.length === 0 ? [] : await listFiles(ctx.repoRoot, meta.head.sha)), generatorInputOf: createGeneratorInputOf(ctx.config.generated, ctx.projectPrefix), manifests, otherManifests, typeOnlyFiles, declImpacts: declImpactMap, ...(backend && ws.backend ? { backend: { impacts: backend.impacts, configEntries: ws.backend.configEntries } } : {}), graph: ws.graph, routesFile: ws.routesFile, ...(ws.routesFromDirectory ? { routesFromDirectory: true } : {}), headRoutes: ws.routes, baseRoutes, baseText, headText })
+      result = classify({ files, roleOf, isIgnored: ignoredOf, isGenerated: createGeneratedMatcher(ctx.config.generated.map((g) => g.files), ctx.projectPrefix, ctx.config.generated.length === 0 ? [] : await listFiles(ctx.repoRoot, meta.head.sha)), generatorInputOf: createGeneratorInputOf(ctx.config.generated, ctx.projectPrefix), manifests, otherManifests, typeOnlyFiles, declImpacts: declImpactMap, ...(backend && ws.backend ? { backend: { impacts: backend.impacts, configEntries: ws.backend.configEntries } } : {}), graph: ws.graph, routesFile: ws.routesFile, ...(ws.routesFromDirectory ? { routesFromDirectory: true } : {}), headRoutes: ws.routes, baseRoutes, baseText, headText, isNewModule: newModuleOf(ctx, ws, files) })
     }
     // Added files that only declare things weigh almost nothing in the merge score.
     for (const f of result.files) if (f.status === 'added' && (f.role === 'source' || f.role === 'barrel') && isScriptFile(f.path) && isDeclarationsOnlyModule(f.path, readHead(f.path) ?? 'x(')) f.declarationsOnly = true

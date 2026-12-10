@@ -44,8 +44,11 @@ function forEachLeaf(sf: ts.SourceFile, visit: (leaf: ts.Node) => void): void {
 /** A leaf that is code: not the end of the file and not whitespace-only JSX text. */
 const isToken = (sf: ts.SourceFile, leaf: ts.Node): boolean => leaf.end > leaf.getStart(sf) && !(ts.isJsxText(leaf) && leaf.containsOnlyTriviaWhiteSpaces)
 
-/** A comment that changes the build output: a JSX pragma, a webpack magic comment or `@vite-ignore`. */
-const BUILD_COMMENT = /@jsx|\bwebpack[A-Z]\w*\s*:|@vite-ignore/
+/**
+ * A comment that changes the build output: a JSX pragma, a webpack magic comment, `@vite-ignore`, or a pure annotation
+ * (`__PURE__`, `__NO_SIDE_EFFECTS__`) that lets the bundler drop a call whose result is not used.
+ */
+const BUILD_COMMENT = /@jsx|\bwebpack[A-Z]\w*\s*:|@vite-ignore|[@#]__(?:PURE|NO_SIDE_EFFECTS)__/
 
 /** Ranges of the comments that change the build. */
 function buildComments(sf: ts.SourceFile): CodeRange[] {
@@ -110,53 +113,67 @@ function isInertDeclaration(statement: ts.Statement, baseNames: ReadonlySet<stri
   return statement.declarationList.declarations.every((d) => ts.isIdentifier(d.name) && !baseNames.has(d.name.text) && d.initializer !== undefined && isInertValue(d.initializer))
 }
 
+/** An import that binds a value: its module runs. An import that binds no value may or may not run its module. */
+function bindsValue(statement: ts.ImportDeclaration): boolean {
+  const clause = statement.importClause
+  return clause !== undefined && !isTypeOnlyImport(clause) && bindingsOf(statement).some((b) => !b.typeOnly)
+}
+
+/** Specifiers of the modules a file imports with a value binding. */
+function valueImports(sf: ts.SourceFile): Set<string> {
+  return new Set(sf.statements.filter((s) => ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier) && bindsValue(s)).map((s) => ((s as ts.ImportDeclaration).moduleSpecifier as ts.StringLiteral).text))
+}
+
 /**
- * An import that changes nothing the base does: a type-only import, or one that binds a value and whose bindings are
- * each either already imported by the base from the same module or a name the base file never writes. An import that
- * binds no value (`import './x'`, `import {} from './x'`, `import { type T } from './x'`) can still run the module for
- * every page.
+ * An import that changes nothing the base does: a type-only import, or one that binds a value of a module that the
+ * base already imports with a value binding or that the PR adds, and whose bindings are each either already imported
+ * by the base from the same module or a name the base file never writes. Any other import runs a module for every
+ * page that did not run before (`import './x'`, `import {} from './x'`, or a value of an unchanged module the base does
+ * not import).
  */
-function isInertImport(statement: ts.ImportDeclaration, baseImports: ReadonlyMap<string, ReadonlySet<string>>, baseNames: ReadonlySet<string>): boolean {
+function isInertImport(statement: ts.ImportDeclaration, base: BaseFacts, isNewModule: (specifier: string) => boolean): boolean {
   const clause = statement.importClause
   if (clause === undefined || !ts.isStringLiteral(statement.moduleSpecifier)) return false
   if (isTypeOnlyImport(clause)) return true
-  const bindings = bindingsOf(statement)
-  if (bindings.every((b) => b.typeOnly)) return false
-  const fromBase = baseImports.get(statement.moduleSpecifier.text)
-  return bindings.every((b) => fromBase?.has(b.key) === true || !baseNames.has(b.local))
+  const specifier = statement.moduleSpecifier.text
+  if (!bindsValue(statement) || !(base.runs.has(specifier) || isNewModule(specifier))) return false
+  const fromBase = base.imports.get(specifier)
+  return bindingsOf(statement).every((b) => fromBase?.has(b.key) === true || !base.names.has(b.local))
 }
 
-/** What the base file has: the names it writes and the bindings of its imports, by module. */
+/** What the base file has: the names it writes, the bindings of its imports by module, and the modules it runs. */
 interface BaseFacts {
   names: ReadonlySet<string>
   imports: ReadonlyMap<string, ReadonlySet<string>>
+  runs: ReadonlySet<string>
 }
 
 /** Whether a top-level statement of the head changes nothing the base does. A declaration must be all added lines. */
-function isInertStatement(sf: ts.SourceFile, statement: ts.Statement, added: ReadonlySet<number>, base: BaseFacts): boolean {
-  if (ts.isImportDeclaration(statement)) return isInertImport(statement, base.imports, base.names)
+function isInertStatement(sf: ts.SourceFile, statement: ts.Statement, added: ReadonlySet<number>, base: BaseFacts, isNewModule: (specifier: string) => boolean): boolean {
+  if (ts.isImportDeclaration(statement)) return isInertImport(statement, base, isNewModule)
   if (!isInertDeclaration(statement, base.names)) return false
   return linesOf(sf, statement.getStart(sf), statement.end).every((line) => added.has(line))
 }
 
 /**
- * Added lines of a routes file that change something other than routes. A token is explained when it is in an inert
- * import, in a new inert declaration whose lines are all added, or in a new route (`newRoutes`) that runs no code
- * when the module loads. A comma is explained when the token before it is. An added line is unexplained when it
- * holds a token that is not explained, or a comment that changes the build (`@jsx…`, `webpack…:`, `@vite-ignore`).
- * Blank lines and other comments hold no token. When the base or the head does not parse, every added line is
+ * Added lines of a routes file that change something other than routes. `isNewModule` says whether an import specifier
+ * of the file names a module that the PR adds. A token is explained when it is in an inert import, in a new inert
+ * declaration whose lines are all added, or in a new route (`newRoutes`) that runs no code when the module loads. A
+ * comma is explained when the token before it is. An added line is unexplained when it holds a token that is not
+ * explained, or a comment that changes the build (`@jsx…`, `webpack…:`, `@vite-ignore`, `__PURE__`,
+ * `__NO_SIDE_EFFECTS__`). Blank lines and other comments hold no token. When the base or the head does not parse, every added line is
  * unexplained.
  */
-export function unexplainedAddedLines(file: string, baseCode: string, headCode: string, added: readonly number[], newRoutes: readonly CodeRange[]): number[] {
+export function unexplainedAddedLines(file: string, baseCode: string, headCode: string, added: readonly number[], newRoutes: readonly CodeRange[], isNewModule: (specifier: string) => boolean = () => false): number[] {
   if (added.length === 0) return []
   const base = parseIsolated(file, baseCode)
   const { sourceFile: sf, errors } = parseIsolated(file, headCode)
   if (errors.length > 0 || base.errors.length > 0) return [...added]
   const addedSet = new Set(added)
-  const facts: BaseFacts = { names: namesOf(base.sourceFile), imports: importBindings(base.sourceFile) }
+  const facts: BaseFacts = { names: namesOf(base.sourceFile), imports: importBindings(base.sourceFile), runs: valueImports(base.sourceFile) }
   const explained: CodeRange[] = []
   for (const statement of sf.statements) {
-    if (isInertStatement(sf, statement, addedSet, facts)) explained.push({ start: statement.getStart(sf), end: statement.end })
+    if (isInertStatement(sf, statement, addedSet, facts, isNewModule)) explained.push({ start: statement.getStart(sf), end: statement.end })
   }
   const routeNodes = new Set(newRoutes.map((r) => `${r.start}:${r.end}`))
   const visit = (node: ts.Node): void => {
@@ -195,6 +212,8 @@ export interface RoutesFileChange {
   /** Route table of the base: the head table when the base table was not read. */
   baseTable: RouteTable
   headTable: RouteTable
+  /** Whether an import specifier of the file names a module that the PR adds. */
+  isNewModule?: (specifier: string) => boolean
 }
 
 /**
@@ -211,7 +230,7 @@ export function routesFileProblems(change: RoutesFileChange): string[] {
   const [baseDirectives, headDirectives] = [baseCode, headCode].map((code) => directivesOf(parseIsolated(file.path, code).sourceFile).join(', ') || 'none')
   if (baseDirectives !== headDirectives) problems.push(`the directives at the top of the file changed (base: ${baseDirectives}; head: ${headDirectives})`)
   if (losesTokens(file.path, baseCode, headCode)) problems.push('code of the base is gone though no line was removed (a string, JSX text, or code on an import line)')
-  const added = unexplainedAddedLines(file.path, baseCode, headCode, file.added, newRouteRanges(file.path, change.baseTable, change.headTable))
+  const added = unexplainedAddedLines(file.path, baseCode, headCode, file.added, newRouteRanges(file.path, change.baseTable, change.headTable), change.isNewModule)
   if (added.length > 0) problems.push(`${added.length} added line(s) of code are not part of a new route, an import or a new declaration (line ${added.join(', ')})`)
   return problems
 }

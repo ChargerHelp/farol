@@ -48,6 +48,8 @@ export interface ClassifyInput {
   baseText: ReadonlyMap<string, string>
   /** Head contents of modified routes, barrel and i18n files. */
   headText: ReadonlyMap<string, string>
+  /** Whether an import specifier of a routes file names a file the PR adds (absent: never). */
+  isNewModule?: (routesFile: string, specifier: string) => boolean
 }
 
 export interface ClassifyResult {
@@ -283,7 +285,7 @@ export function classify(input: ClassifyInput): ClassifyResult {
       const baseText = input.baseText.get(file.path)
       const headText = input.headText.get(file.path)
       if (baseText === undefined || headText === undefined) throw new Error(`internal: missing base or head content of ${file.path}`)
-      const problems = routesFileProblems({ file: { path: file.path, added: file.added.map((l) => l.line), removed: file.removed.map((l) => l.line) }, baseCode: baseText, headCode: headText, baseTable, headTable: headRoutes })
+      const problems = routesFileProblems({ file: { path: file.path, added: file.added.map((l) => l.line), removed: file.removed.map((l) => l.line) }, baseCode: baseText, headCode: headText, baseTable, headTable: headRoutes, isNewModule: (specifier) => input.isNewModule?.(file.path, specifier) === true })
       out.additive = tableChanges.length === 0 && problems.length === 0
       for (const p of problems) reasons.push(reason('routes-not-additive', p, file.path))
       if (out.additive) reasons.push(reason('routes-additive', 'every existing route is unchanged, no line was removed and every added line of code is a new route, an import or a new declaration', file.path))

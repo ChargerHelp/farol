@@ -10,7 +10,8 @@ describe('routes rule: added lines', () => {
   const lines = (code: string): number[] => code.split('\n').slice(0, -1).map((_, i) => i + 1)
   const lineOf = (code: string, text: string): number => code.slice(0, code.indexOf(text)).split('\n').length
   const rangeOf = (code: string, text: string): CodeRange => ({ start: code.indexOf(text), end: code.indexOf(text) + text.length })
-  const added = (base: string, head: string, routes: CodeRange[] = []): number[] => unexplainedAddedLines('r.tsx', base, head, lines(head), routes)
+  const added = (base: string, head: string, routes: CodeRange[] = [], isNewModule?: (specifier: string) => boolean): number[] => unexplainedAddedLines('r.tsx', base, head, lines(head), routes, isNewModule)
+  const allNew = (): boolean => true
 
   it('explains imports with bindings, blank lines, comments and new routes; not other code', () => {
     const head = [
@@ -36,7 +37,7 @@ describe('routes rule: added lines', () => {
       '})',
     ].join('\n') + '\n'
     const code = (text: string): number => lineOf(head, text)
-    expect(added('', head, [rangeOf(head, '{ path: "/a" }')])).toEqual([code('export const router'), code('], {'), code('basename'), code('x: `one'), code('x: `one') + 1, code('two`'), code('})')])
+    expect(added('', head, [rangeOf(head, '{ path: "/a" }')], allNew)).toEqual([code('export const router'), code('], {'), code('basename'), code('x: `one'), code('x: `one') + 1, code('two`'), code('})')])
   })
 
   it('does not explain a side-effect import: it runs the module for every page', () => {
@@ -48,6 +49,16 @@ describe('routes rule: added lines', () => {
     expect(added(base, "import { fetch } from './mock'\n")).toEqual([1])
     // A binding the base already imported from the same module (a widened import) is not new.
     expect(added("import { a } from './m'\nexport const r = a\n", "import { a, b } from './m'\n")).toEqual([])
+  })
+
+  it('does not explain a value import of a module the base does not run and the PR does not add: its code now runs for every page', () => {
+    const head = "import { tracker } from './analytics'\nimport Page from './pages/New'\n"
+    expect(unexplainedAddedLines('r.tsx', '', head, [1, 2], [], (specifier) => specifier === './pages/New')).toEqual([1])
+    // A new binding of a module the base already runs runs nothing new.
+    expect(added("import { a } from './analytics'\nexport const r = a\n", "import { a, tracker } from './analytics'\n")).toEqual([])
+    // A module the base imports only for types does not run in the base.
+    expect(added("import type { T } from './analytics'\n", "import { tracker } from './analytics'\n")).toEqual([1])
+    expect(added("import { type T } from './analytics'\n", "import { tracker } from './analytics'\n")).toEqual([1])
   })
 
   it('explains new top-level declarations that run no code when the module loads', () => {
@@ -163,7 +174,7 @@ describe('routes rule: added lines', () => {
   })
 
   it('does not explain an import that binds no value: its module may still run', () => {
-    expect(added('', "import {} from './polyfill'\nimport { type T } from './types'\nimport { type U, Page } from './page'\n")).toEqual([1, 2])
+    expect(added('', "import {} from './polyfill'\nimport { type T } from './types'\nimport { type U, Page } from './page'\n", [], allNew)).toEqual([1, 2])
   })
 
   it('does not explain await using: it adds a top-level await', () => {
@@ -179,6 +190,11 @@ describe('routes rule: added lines', () => {
     ].join('\n') + '\n'
     expect(unexplainedAddedLines('r.tsx', '', head, [1, 2], [])).toEqual([1])
     expect(added('', head).filter((l) => l !== 3)).toEqual([1, 4])
+  })
+
+  it('does not explain an added pure annotation: the bundler can drop the call or the calls it marks', () => {
+    const head = "/* @__PURE__ */\ninit()\n/* #__NO_SIDE_EFFECTS__ */\nfunction setup() {}\n// #__PURE__\n"
+    expect(unexplainedAddedLines('r.tsx', '', head, [1, 3, 5], [])).toEqual([1, 3, 5])
   })
 
   it('names the problems of a routes file, and says when its head does not parse', () => {
@@ -206,7 +222,7 @@ describe('routes rule: added lines', () => {
     const body = "export const r = make([\n  { path: '/a' },\n])\n"
     const base = `'use client'\n${body}`
     const table: RouteTable = { routes: [route('a', null)], dynamic: [], sources: [], spans: [] }
-    const change = (headCode: string, added: number[]) => routesFileProblems({ file: { path: 'r.tsx', added, removed: [] }, baseCode: base, headCode, baseTable: table, headTable: table })
+    const change = (headCode: string, added: number[]) => routesFileProblems({ file: { path: 'r.tsx', added, removed: [] }, baseCode: base, headCode, baseTable: table, headTable: table, isNewModule: (s) => s === './a' })
     expect(change(`import { a } from './a'\n'use client'\n${body}`, [1])).toEqual(["the directives at the top of the file changed (base: 'use client'; head: none)"])
     expect(change(`'use client'\nimport { a } from './a'\n${body}`, [2])).toEqual([])
   })
