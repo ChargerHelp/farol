@@ -5,7 +5,7 @@ import type { ImportGraph } from '../../src/project/graph.js'
 import type { RouteTable } from '../../src/routes/types.js'
 
 const emptyGraph: ImportGraph = { nodes: [], edges: [], unresolved: [], typeImports: [], parseErrors: [], reexportOnly: [] }
-const table: RouteTable = { routes: [{ key: '/', path: '/', index: false, entry: 'src/Home.tsx', modules: ['src/Home.tsx'], layouts: [] }], dynamic: [], sources: [] }
+const table: RouteTable = { routes: [{ key: '/', path: '/', index: false, entry: 'src/Home.tsx', modules: ['src/Home.tsx'], layouts: [] }], dynamic: [], sources: [], spans: [] }
 
 function file(path: string, status: ChangedFile['status'], extra: Partial<ChangedFile> = {}): ChangedFile {
   return { path, status, added: [], removed: [], binary: false, ...extra }

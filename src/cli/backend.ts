@@ -85,7 +85,7 @@ export async function backendImpacts(
     return r.key.includes(' ') ? baseRest.has(r.key) : !addedOperations.has(r.key)
   }
   const baseRoutes = table.operations.filter(inBase)
-  return { impacts: mountImpacts(table, addedMounts, baseRest, duplicateEndpoints(impacts, baseRest)), baseRoutes: { routes: baseRoutes, dynamic: [], sources: [] }, contracts: await schemaContracts(ctx, table, files, baseSha) }
+  return { impacts: mountImpacts(table, addedMounts, baseRest, duplicateEndpoints(impacts, baseRest)), baseRoutes: { routes: baseRoutes, dynamic: [], sources: [], spans: [] }, contracts: await schemaContracts(ctx, table, files, baseSha) }
 }
 
 /**

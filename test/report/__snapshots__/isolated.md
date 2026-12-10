@@ -19,7 +19,7 @@ Signals computed on the lines this PR changes. farol only informs: it never appr
 
 **Reasons:**
 - new route (`route-added`) `src/routes.tsx`: /reports (/reports) renders src/pages/ReportsPage.tsx
-- routes only added (`routes-additive`) `src/routes.tsx`: every existing route is unchanged and no line was removed
+- routes only added (`routes-additive`) `src/routes.tsx`: every existing route is unchanged, no line was removed and every added line of code is a new route, an inert import or a new declaration
 - new file used only by new routes (`new-file-in-new-route`) `src/components/reports/ReportChart.tsx`: reached only by new route(s): /reports
 - new file used only by new routes (`new-file-in-new-route`) `src/components/reports/ReportTable.tsx`: reached only by new route(s): /reports
 - new file used only by new routes (`new-file-in-new-route`) `src/pages/ReportsPage.tsx`: reached only by new route(s): /reports

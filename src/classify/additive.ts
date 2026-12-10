@@ -43,7 +43,7 @@ export function compareRouteTables(base: RouteTable, head: RouteTable): RouteCha
 }
 
 /** Bindings of the import declarations of a file, per module specifier. */
-function importBindings(sf: ts.SourceFile): Map<string, Set<string>> {
+export function importBindings(sf: ts.SourceFile): Map<string, Set<string>> {
   const result = new Map<string, Set<string>>()
   for (const statement of sf.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue
@@ -54,15 +54,30 @@ function importBindings(sf: ts.SourceFile): Map<string, Set<string>> {
   return result
 }
 
-function declarationBindings(decl: ts.ImportDeclaration): string[] {
+/** One name an import binds: `key` is `imported as local` (`default` and `*` for those imports). */
+export interface ImportBinding {
+  key: string
+  local: string
+  /** An inline type binding (`import { type T }`): it binds no value. */
+  typeOnly: boolean
+}
+
+export function bindingsOf(decl: ts.ImportDeclaration): ImportBinding[] {
   const clause = decl.importClause
   if (!clause) return []
-  const bindings: string[] = []
-  if (clause.name) bindings.push(`default as ${clause.name.text}`)
+  const bindings: ImportBinding[] = []
+  const add = (imported: string, local: string, typeOnly: boolean): void => {
+    bindings.push({ key: `${imported} as ${local}`, local, typeOnly })
+  }
+  if (clause.name) add('default', clause.name.text, false)
   const named = clause.namedBindings
-  if (named && ts.isNamespaceImport(named)) bindings.push(`* as ${named.name.text}`)
-  if (named && ts.isNamedImports(named)) for (const el of named.elements) bindings.push(`${(el.propertyName ?? el.name).text} as ${el.name.text}`)
+  if (named && ts.isNamespaceImport(named)) add('*', named.name.text, false)
+  if (named && ts.isNamedImports(named)) for (const el of named.elements) add((el.propertyName ?? el.name).text, el.name.text, el.isTypeOnly)
   return bindings
+}
+
+export function declarationBindings(decl: ts.ImportDeclaration): string[] {
+  return bindingsOf(decl).map((b) => b.key)
 }
 
 /**

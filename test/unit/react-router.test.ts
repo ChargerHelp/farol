@@ -286,3 +286,26 @@ describe('react-router adapter: JSX form', () => {
     ])
   })
 })
+
+describe('react-router adapter: route spans', () => {
+  const text = (code: string, file: string, t: RouteTable, key: string): string => {
+    const span = t.spans.find((x) => x.key === key && x.file === file)
+    if (!span) throw new Error(`no span for ${key}`)
+    return code.slice(span.start, span.end)
+  }
+
+  it('gives the code range of each route declaration, children included, in its own file', () => {
+    const code = "import { createBrowserRouter } from 'react-router'\nimport { routes as extra } from './extra'\nexport const router = createBrowserRouter([\n  { path: '/', children: [{ path: 'a' }] },\n  ...extra,\n])\n"
+    const extra = "export const routes = [\n  { path: '/b' },\n]\n"
+    const t = extract(code, { 'src/extra.tsx': extra })
+    expect(t.spans.map((s) => [s.key, s.file])).toEqual([['/', 'src/routes.tsx'], ['/ > a', 'src/routes.tsx'], ['/b', 'src/extra.tsx']])
+    expect(text(code, 'src/routes.tsx', t, '/')).toBe("{ path: '/', children: [{ path: 'a' }] }")
+    expect(text(code, 'src/routes.tsx', t, '/ > a')).toBe("{ path: 'a' }")
+    expect(text(extra, 'src/extra.tsx', t, '/b')).toBe("{ path: '/b' }")
+  })
+
+  it('gives the code range of JSX routes', () => {
+    const code = "import { Routes, Route } from 'react-router'\nexport const App = () => (\n  <Routes>\n    <Route path=\"/\" />\n  </Routes>\n)\n"
+    expect(text(code, 'src/routes.tsx', extract(code), '/')).toBe('<Route path="/" />')
+  })
+})

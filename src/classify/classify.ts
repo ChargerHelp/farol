@@ -5,7 +5,8 @@ import type { ImportGraph, ParseError } from '../project/graph.js'
 import { KEY_SEPARATOR } from '../routes/paths.js'
 import { editedEntryFiles, markEdited, reachedKeys } from './entry-files.js'
 import type { DynamicRoute, RouteTable } from '../routes/types.js'
-import { checkBarrelAdditive, checkI18nAdditive, compareRouteTables, JsonParseError, losesTokens, unexplainedRemovedLines } from './additive.js'
+import { checkBarrelAdditive, checkI18nAdditive, compareRouteTables, JsonParseError } from './additive.js'
+import { routesFileProblems } from './routes-file.js'
 import { createReachIndex, describeHits, reachFrom, routesReaching, type ReachIndex } from './reach.js'
 import { generatorInputReach } from './generated.js'
 import { classificationFrom, reason, REASONS, sortReasons, type Classification, type Reason } from './reasons.js'
@@ -47,6 +48,8 @@ export interface ClassifyInput {
   baseText: ReadonlyMap<string, string>
   /** Head contents of modified routes, barrel and i18n files. */
   headText: ReadonlyMap<string, string>
+  /** Whether an import specifier of a routes file names a file the PR adds (absent: never). */
+  isNewModule?: (routesFile: string, specifier: string) => boolean
 }
 
 export interface ClassifyResult {
@@ -282,12 +285,10 @@ export function classify(input: ClassifyInput): ClassifyResult {
       const baseText = input.baseText.get(file.path)
       const headText = input.headText.get(file.path)
       if (baseText === undefined || headText === undefined) throw new Error(`internal: missing base or head content of ${file.path}`)
-      const removedLines = unexplainedRemovedLines(file.path, baseText, headText, file.removed.map((l) => l.line))
-      const lostCode = removedLines.length === 0 && losesTokens(file.path, baseText, headText)
-      out.additive = tableChanges.length === 0 && removedLines.length === 0 && !lostCode
-      if (removedLines.length > 0) reasons.push(reason('routes-not-additive', `${removedLines.length} line(s) removed (line ${removedLines.join(', ')} of the base)`, file.path))
-      if (lostCode) reasons.push(reason('routes-not-additive', 'code of the base is gone though no line was removed (a string, JSX text, or code on an import line)', file.path))
-      if (out.additive) reasons.push(reason('routes-additive', 'every existing route is unchanged and no line was removed', file.path))
+      const problems = routesFileProblems({ file: { path: file.path, added: file.added.map((l) => l.line), removed: file.removed.map((l) => l.line) }, baseCode: baseText, headCode: headText, baseTable, headTable: headRoutes, isNewModule: (specifier) => input.isNewModule?.(file.path, specifier) === true })
+      out.additive = tableChanges.length === 0 && problems.length === 0
+      for (const p of problems) reasons.push(reason('routes-not-additive', p, file.path))
+      if (out.additive) reasons.push(reason('routes-additive', 'every existing route is unchanged, no line was removed and every added line of code is a new route, an inert import or a new declaration', file.path))
       continue
     }
     // Before the barrel rule: a barrel named as an entry point can also be a file of types only.

@@ -5,20 +5,20 @@ import type { RouteEntry } from '../../src/routes/types.js'
 const route = (key: string, entry: string | null, layouts: string[] = []): RouteEntry => ({ key, path: `/${key}`, index: false, entry, modules: entry ? [entry] : [], layouts })
 
 describe('routes rule', () => {
-  const base = { routes: [route('a', 'src/A.tsx'), route('b', 'src/B.tsx', ['src/L.tsx'])], dynamic: [], sources: [] }
+  const base = { routes: [route('a', 'src/A.tsx'), route('b', 'src/B.tsx', ['src/L.tsx'])], dynamic: [], sources: [], spans: [] }
 
   it('accepts new routes when every base route is unchanged', () => {
-    const head = { routes: [...base.routes, route('c', 'src/C.tsx')], dynamic: [], sources: [] }
+    const head = { routes: [...base.routes, route('c', 'src/C.tsx')], dynamic: [], sources: [], spans: [] }
     expect(compareRouteTables(base, head)).toEqual([])
   })
 
   it('reports removed routes and changed entries or layouts', () => {
-    const head = { routes: [route('a', 'src/A2.tsx'), route('b', 'src/B.tsx', [])], dynamic: [], sources: [] }
+    const head = { routes: [route('a', 'src/A2.tsx'), route('b', 'src/B.tsx', [])], dynamic: [], sources: [], spans: [] }
     expect(compareRouteTables(base, head).map((c) => c.detail)).toEqual([
       'route /a changed: entry src/A.tsx → src/A2.tsx; modules [src/A.tsx] → [src/A2.tsx]',
       'route /b changed: layouts [src/L.tsx] → []',
     ])
-    expect(compareRouteTables(base, { routes: [base.routes[0] as RouteEntry], dynamic: [], sources: [] }).map((c) => c.detail)).toEqual(['route /b (b) was removed'])
+    expect(compareRouteTables(base, { routes: [base.routes[0] as RouteEntry], dynamic: [], sources: [], spans: [] }).map((c) => c.detail)).toEqual(['route /b (b) was removed'])
   })
 
   it('explains removed lines of widened imports only', () => {

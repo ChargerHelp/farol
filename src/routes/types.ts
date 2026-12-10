@@ -20,11 +20,22 @@ export interface DynamicRoute {
   detail: string
 }
 
+/** Where one route is declared: character offsets `[start, end)` of its object or element, children included. */
+export interface RouteSpan {
+  key: string
+  /** Repo-relative file the route is written in. */
+  file: string
+  start: number
+  end: number
+}
+
 export interface RouteTable {
   routes: RouteEntry[]
   dynamic: DynamicRoute[]
   /** Repo-relative files the table was read from: the routes file and the modules it pulls route data from. */
   sources: string[]
+  /** Where each route is declared, sorted by key, file and offset. Empty for tables that are not read from a routes file: file-system routers, backends and declaration tables. */
+  spans: RouteSpan[]
 }
 
 export type ModuleResolution = { kind: 'module'; file: string } | { kind: 'external'; specifier: string } | { kind: 'unresolved' }
