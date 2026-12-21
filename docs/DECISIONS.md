@@ -1110,3 +1110,18 @@ Every decision not covered by `docs/SPEC.md`. One entry per decision: problem, o
 - **Replay:** goldens: no class change (only the text of `routes-additive`). empwr-platform (2026-12-08): the only React Router routes file is `services/assess/admin-ui/src/App.tsx`, which is `global` by default, so no project config changes class today. With a temporary config that takes `App.tsx` out of `roles.global` (as in the A7 check), 9 commits that change `App.tsx`: 3 `isolated` → `touches-existing`, 5 unchanged `touches-existing` (4 gain the new reason), 1 unchanged `global`. In all 3 changed commits, the added lines that are not routes are a new entry of `<Refine resources>`: the sider menu of every page. `touches-existing` is the fail-closed answer; CHA-15677 (A10) decides how a Refine routes file is classified.
 - **Reason:** CHA-15676, found by the plan review of CHA-14812.
 
+
+## 2026-12-19 — Ruby: RubyDex not used
+
+- **Question:** can RubyDex (`Shopify/rubydex`) give farol risk information for Ruby that the Prism helper of the R0 spike (2026-11-05) cannot?
+- **What it is (read in `Shopify/rubydex` `97c7308`, v0.4.4, on 2026-12-19; not built or run):** a Rust core with a Ruby gem that parses with Prism and resolves the result into a graph: fully qualified names, constant references resolved by lexical scope and ancestors, ancestor chains, descendants and owners (`docs/architecture.md`). Tools on top (Cypher-style query, linter, dead code, MCP server) are "experimental" and "can change without deprecation warnings" (`README.md`).
+- **No endpoint list.** A method reference holds only the method name and, at most, a constant receiver (`MethodRef` in `rust/rubydex/src/model/references.rs`). Resolution does not resolve method calls. That is the R0 "by name" strategy, which reached more than 20% of routes on 83% of PRs. The indexer handles `attr_*`, `alias_method` and `private_constant`. No handling of Rails DSL or metaprogramming (callbacks, associations, `delegate`, `define_method`, concerns) was found, so the parts that strict reach missed stay missed.
+- **Fit with the farol rules:**
+  - Code of the repo: `index_source(uri, source, language_id)` and the Rust core only parse, and they take source from memory, so base and head blobs can be fed from git objects. `index_workspace` uses Bundler and the installed gems (`lib/rubydex/graph.rb`), and the linter loads rule files of the project (`lib/rubydex/linter/rule_loader.rb`): farol must use neither.
+  - Dependencies: a native gem with a Rust extension, Ruby 3.2 or later. The Go and Python helpers use the standard library only, so RubyDex would be a new runtime dependency and a CI install step.
+  - Deterministic output: IDs are deterministic hashes; indexing runs in parallel. Not checked.
+  - Maturity: v0.4.x, 124 open issues on 2026-12-19.
+- **What it could give:** the file-to-class graph that the 2026-11-30 entry names. Resolved constant references and `descendants` ("which classes include this concern", "which classes inherit from `ApplicationRecord`") come without booting the app, which Packwerk cannot do, and with better resolution than a graph from Prism and the Zeitwerk file-naming rule.
+- **Decision:** not used. The 2026-11-05 class-only decision stands. A constant graph does not turn `touches-existing` PRs into `isolated`: a changed method is still called by name from places that static reading cannot see, so farol must still fail closed.
+- **Revisit when:** the 2026-11-30 condition is met (a graph would turn many `touches-existing` PRs into `isolated`; baseline 31 of 50 R0 PRs). Then measure RubyDex first, with `index_source` on the 31 `touches-existing` R0 PRs, before building a graph by hand.
+- **Decided with:** Ethan.
